@@ -1149,5 +1149,24 @@ describe('job tracking', () => {
       ).toBe(204);
       expect(fake.container('generation-jobs').get('j-2')).toBeUndefined();
     });
+
+    it('clears all of the caller’s finished jobs, not just the first page', async () => {
+      const finished = Array.from({ length: 60 }, (_, i) => ({
+        id: `f-${i}`, kind: 'images', entityId: 'e-a', state: i % 3 === 0 ? 'failed' : i % 3 === 1 ? 'gone' : 'collected',
+        owner: USER_A, queuedAt: '2026-01-01T00:00:00.000Z', attempts: 1,
+      }));
+      fake.container('generation-jobs').seed(
+        ...finished,
+        { id: 'j-4', kind: 'images', entityId: 'e-a', state: 'stored', owner: USER_A,
+          queuedAt: '2026-01-04T00:00:00.000Z', attempts: 1 },
+        { id: 'j-5', kind: 'images', entityId: 'e-b', state: 'collected', owner: USER_B,
+          queuedAt: '2026-01-05T00:00:00.000Z', attempts: 1 },
+      );
+
+      const res = await request(app).delete('/api/upload/generation-jobs').set('x-test-user', USER_A);
+      expect({ status: res.status, body: res.body }).toEqual({ status: 200, body: { cleared: 61 } }); // the 60 seeded here plus j-1
+
+      expect(trackedJobs().map((j: any) => j.id).sort()).toEqual(['j-2', 'j-3', 'j-4', 'j-5']);
+    });
   });
 });

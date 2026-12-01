@@ -28,6 +28,14 @@ export class GenerationQueueService {
     );
   }
 
+  /**
+   * Forgets every finished job the user has — not just the ones currently
+   * listed, since the list is only the newest page.
+   */
+  clearFinishedJobs(): Observable<{ cleared: number }> {
+    return this.http.delete<{ cleared: number }>('/api/upload/generation-jobs');
+  }
+
   cancel(promptId: string): Observable<GenerationCancelResult> {
     return this.http.delete<GenerationCancelResult>(
       `/api/upload/generation-queue/${encodeURIComponent(promptId)}`,

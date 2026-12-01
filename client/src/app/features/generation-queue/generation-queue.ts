@@ -271,27 +271,25 @@ export class GenerationQueueComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Dismisses every finished job at once. Each is its own request, so one that
-   * fails stays on screen while the rest go.
+   * Dismisses every finished job the user has, in one request on the server —
+   * including any beyond the page loaded here — then re-reads the list.
    */
   clearFinished(): void {
-    const finished = this.finishedJobs();
-    if (this.clearing() || finished.length === 0) return;
+    if (this.clearing() || this.finishedJobs().length === 0) return;
     this.clearing.set(true);
-    forkJoin(
-      finished.map(job =>
-        this.queueService.dismissTrackedJob(job.id).pipe(
-          map(() => job.id),
-          catchError(() => of(null)),
-        ),
-      ),
-    ).subscribe(ids => {
-      this.clearing.set(false);
-      const cleared = new Set(ids.filter((id): id is string => id !== null));
-      this.trackedJobs.update(jobs => jobs.filter(j => !cleared.has(j.id)));
-      if (cleared.size < finished.length) {
-        this.snackBar.open('Could not clear some jobs.', undefined, { duration: 3000 });
-      }
+    this.queueService.clearFinishedJobs().subscribe({
+      next: () => {
+        this.clearing.set(false);
+        this.trackedJobs.update(jobs => jobs.filter(j => j.state === 'pending' || j.state === 'stored'));
+        this.queueService.getTrackedJobs().subscribe({
+          next: ({ jobs }) => this.trackedJobs.set(jobs),
+          error: () => undefined,
+        });
+      },
+      error: () => {
+        this.clearing.set(false);
+        this.snackBar.open('Could not clear finished jobs.', undefined, { duration: 3000 });
+      },
     });
   }
 
