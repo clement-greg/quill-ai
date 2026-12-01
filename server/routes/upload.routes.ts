@@ -16,6 +16,7 @@ import {
 } from '../services/media-store';
 import { RECEIVER_HEADERS, receiverError, receiverUrl } from '../services/receiver';
 import {
+  forgetFinishedJobsForOwner,
   forgetJob,
   listJobsForOwner,
   listOutstandingJobsForEntity,
@@ -969,6 +970,22 @@ router.get('/generation-jobs', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('Error reading generation jobs:', err);
     res.status(500).json({ error: 'Failed to read generation jobs' });
+  }
+});
+
+/**
+ * DELETE /api/upload/generation-jobs  ->  { cleared: number }
+ *
+ * Forgets all of the caller's finished jobs (collected, failed or gone), not
+ * only the ones the queue screen has loaded. Outstanding jobs are untouched.
+ */
+router.delete('/generation-jobs', async (req: Request, res: Response) => {
+  try {
+    const cleared = await forgetFinishedJobsForOwner(req.user!.email);
+    res.json({ cleared });
+  } catch (err) {
+    console.error('Error clearing finished generation jobs:', err);
+    res.status(500).json({ error: 'Failed to clear finished jobs' });
   }
 });
 

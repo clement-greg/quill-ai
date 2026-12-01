@@ -295,24 +295,26 @@ describe('GenerationQueueComponent — dismissing a finished job', () => {
 
   const clearButton = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('button.clear-finished');
 
-  it('clears every finished job in one click, leaving ones still attaching', () => {
+  it('clears every finished job on the server in one click, leaving ones still attaching', () => {
     tracked = [job('a', 'collected'), job('b', 'failed'), job('c', 'stored')];
-    queueService['dismissTrackedJob'] = vi.fn(() => of(undefined));
+    queueService['clearFinishedJobs'] = vi.fn(() => of({ cleared: 2 }));
     const fixture = render();
     const el: HTMLElement = fixture.nativeElement;
+    // After clearing, the server's list holds only the job still attaching.
+    tracked = [job('c', 'stored')];
 
     clearButton(el)!.click();
     fixture.detectChanges();
 
-    expect(queueService['dismissTrackedJob'].mock.calls.map(c => c[0])).toEqual(['a', 'b']);
+    expect(queueService['clearFinishedJobs']).toHaveBeenCalledTimes(1);
     expect(cards(el).map(c => c.textContent)).toEqual([expect.stringContaining('Attaching')]);
     expect(snackBar.open).not.toHaveBeenCalled();
   });
 
-  it('keeps the jobs that could not be cleared and says so', () => {
+  it('keeps the jobs on screen when clearing fails and says so', () => {
     tracked = [job('a', 'collected'), job('b', 'failed')];
-    queueService['dismissTrackedJob'] = vi.fn((id: string) =>
-      id === 'a' ? of(undefined) : throwError(() => new HttpErrorResponse({ status: 500 })),
+    queueService['clearFinishedJobs'] = vi.fn(() =>
+      throwError(() => new HttpErrorResponse({ status: 500 })),
     );
     const fixture = render();
     const el: HTMLElement = fixture.nativeElement;
@@ -320,8 +322,8 @@ describe('GenerationQueueComponent — dismissing a finished job', () => {
     clearButton(el)!.click();
     fixture.detectChanges();
 
-    expect(cards(el).map(c => c.textContent)).toEqual([expect.stringContaining('Failed')]);
-    expect(snackBar.open).toHaveBeenCalledWith('Could not clear some jobs.', undefined, { duration: 3000 });
+    expect(cards(el)).toHaveLength(2);
+    expect(snackBar.open).toHaveBeenCalledWith('Could not clear finished jobs.', undefined, { duration: 3000 });
   });
 
   it('offers no clear button for a single finished job', () => {

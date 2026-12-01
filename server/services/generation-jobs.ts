@@ -173,6 +173,32 @@ export async function forgetJob(promptId: string): Promise<void> {
   await container().item(promptId, promptId).delete();
 }
 
+/**
+ * Forgets every one of a user's finished jobs — collected, failed or gone — not
+ * just the page the queue screen shows. Jobs still pending or awaiting
+ * attachment are left alone. Returns how many were removed.
+ */
+export async function forgetFinishedJobsForOwner(owner: string): Promise<number> {
+  const { resources } = await container()
+    .items.query<{ id: string }>(
+      withOwnerFilter(owner, {
+        query: "SELECT c.id FROM c WHERE c.state IN ('collected', 'failed', 'gone')",
+      })
+    )
+    .fetchAll();
+
+  let removed = 0;
+  for (const { id } of resources) {
+    try {
+      await container().item(id, id).delete();
+      removed++;
+    } catch {
+      // Already gone is the outcome this wanted anyway.
+    }
+  }
+  return removed;
+}
+
 export function jobAgeMs(job: TrackedGenerationJob, now = Date.now()): number {
   const queued = Date.parse(job.queuedAt);
   return Number.isFinite(queued) ? now - queued : 0;
