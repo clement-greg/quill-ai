@@ -24,7 +24,10 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTabsModule } from '@angular/material/tabs';
 import { CdkDropList, CdkDrag, CdkDragHandle, CdkDragDrop, CdkDragPlaceholder, moveItemInArray } from '@angular/cdk/drag-drop';
-import { Entity, EntityPhoto, isVideoUrl } from '@shared/models/entity.model';
+import { Entity, EntityPhoto, EntityPhotoFolder, isVideoUrl } from '@shared/models/entity.model';
+import { childFolders, flattenFolders, folderPath, folderPhotoCounts, photosInFolder } from './photo-folders';
+import { FolderNameDialogComponent, FolderNameDialogData } from './folder-name-dialog';
+import { ConfirmDialogComponent, ConfirmDialogData } from '@app/shared/confirm-dialog/confirm-dialog';
 import { galleryMediaFrom, isGalleryMediaFile } from '@app/core/utils/gallery-media';
 import { prepareImageForUpload } from '@app/core/utils/prepare-upload';
 import { TrackedGenerationJob } from '@shared/models/generation-job.model';
@@ -82,6 +85,12 @@ interface CapturedFrame {
   previewUrl: string;
   caption: string;
 }
+
+/** What is being dragged inside the gallery — a photo (by URL) or a folder (by id). */
+type GalleryDragItem = { kind: 'photo'; url: string } | { kind: 'folder'; id: string };
+
+/** Drop-target key for the top level of the gallery (the "All photos" breadcrumb). */
+export const ROOT_FOLDER_KEY = '__root__';
 
 /** How often an entity re-checks the jobs it is waiting on. */
 const GENERATION_POLL_MS = 15_000;
@@ -238,24 +247,41 @@ export class EntityDetailComponent implements OnDestroy {
 
   readonly PHOTO_PREVIEW_LIMIT = 5;
 
-  visiblePhotos = computed(() => {
+  /** Every photo on the entity the viewer may see, whatever folder it is in. */
+  libraryPhotos = computed(() => {
     const photos = this.entity()?.photos ?? [];
     return this.settingsService.showHiddenPhotos() ? photos : photos.filter(p => !p.hidden);
   });
 
-  /** Maps visible-photo index → actual index in entity.photos array */
+  // ── Photo folders ──
+  readonly ROOT_FOLDER_KEY = ROOT_FOLDER_KEY;
+  photoFolders = computed<EntityPhotoFolder[]>(() => this.entity()?.photoFolders ?? []);
+  /** The folder being browsed; `null` is the top level. */
+  private currentFolderId = signal<string | null>(null);
+  /** The folder being browsed, falling back to the top level if it was deleted. */
+  readonly activeFolderId = computed(() => {
+    const id = this.currentFolderId();
+    return id && this.photoFolders().some(f => f.id === id) ? id : null;
+  });
+  readonly folderBreadcrumb = computed(() => folderPath(this.photoFolders(), this.activeFolderId()));
+  readonly visibleFolders = computed(() => childFolders(this.photoFolders(), this.activeFolderId()));
+  readonly folderCounts = computed(() => folderPhotoCounts(this.photoFolders(), this.libraryPhotos()));
+  /** Every folder, indented, for the "Move to folder" menu. */
+  readonly folderOptions = computed(() => flattenFolders(this.photoFolders()));
+  /** The folder of the photo whose menu is open — that entry is left out of "Move to folder". */
+  photoMenuFolderId = signal<string | null>(null);
+  /** What a gallery drag is carrying; native drag data can't be read during dragover. */
+  private dragItem: GalleryDragItem | null = null;
+  /** Which folder tile or breadcrumb a gallery drag is hovering over. */
+  folderDropTarget = signal<string | null>(null);
+
+  /** The photos in the folder being browsed — what the grid, sort and lightbox work over. */
+  visiblePhotos = computed(() => photosInFolder(this.libraryPhotos(), this.activeFolderId()));
+
+  /** Index into entity.photos of the photo on show in the lightbox — what the server addresses. */
   lightboxActualIndex = computed(() => {
-    const idx = this.lightboxIndex();
-    const allPhotos = this.entity()?.photos ?? [];
-    const showHidden = this.settingsService.showHiddenPhotos();
-    let vi = 0;
-    for (let i = 0; i < allPhotos.length; i++) {
-      if (showHidden || !allPhotos[i].hidden) {
-        if (vi === idx) return i;
-        vi++;
-      }
-    }
-    return -1;
+    const photo = this.currentLightboxPhoto();
+    return photo ? (this.entity()?.photos ?? []).indexOf(photo) : -1;
   });
 
   displayedPhotos = computed(() => {
@@ -300,6 +326,7 @@ export class EntityDetailComponent implements OnDestroy {
   private _photosTapTimes: number[] = [];
 
   private _localRefresh = signal(0);
+  private _galleryEntityId: string | null = null;
 
   refresh(): void {
     this._localRefresh.update(n => n + 1);
@@ -310,6 +337,11 @@ export class EntityDetailComponent implements OnDestroy {
       const id = this.entityId();
       void this.refreshTrigger();
       void this._localRefresh();
+      untracked(() => {
+        // A different entity starts at the top of its own gallery; a refresh stays put.
+        if (this._galleryEntityId !== id) this.currentFolderId.set(null);
+        this._galleryEntityId = id;
+      });
       this.loadEntity(id);
       this.loadChapters(id);
       this.loadTimeline(id);
@@ -505,7 +537,11 @@ export class EntityDetailComponent implements OnDestroy {
 
   openEventPhoto(event: TimelineEvent): void {
     if (!event.photo) return;
-    const index = this.visiblePhotos().findIndex(p => p.url === event.photo!.url);
+    // The photo may be filed in another folder; browse there so the lightbox pages through its neighbours.
+    const photo = this.libraryPhotos().find(p => p.url === event.photo!.url);
+    if (!photo) return;
+    this.openFolder(photo.folderId ?? null);
+    const index = this.visiblePhotos().indexOf(photo);
     if (index >= 0) this.openLightbox(index);
   }
 
@@ -634,11 +670,191 @@ export class EntityDetailComponent implements OnDestroy {
 
   onPhotoDragStart(event: DragEvent, photo: { url: string; thumbnailUrl?: string }): void {
     if (!event.dataTransfer) return;
+    this.dragItem = { kind: 'photo', url: photo.url };
+    // Copy onto a timeline event, move into a folder.
+    event.dataTransfer.effectAllowed = 'copyMove';
+    // Some browsers won't start a drag that carries no data at all.
+    event.dataTransfer.setData('application/quill-gallery-item', photo.url);
     // Timeline event cards render their photo as an <img>, so videos aren't
-    // draggable onto them — publishing no payload leaves the drop a no-op.
+    // draggable onto them — publishing no payload leaves that drop a no-op.
     if (this.isVideo(photo.url)) return;
-    event.dataTransfer.effectAllowed = 'copy';
     event.dataTransfer.setData('application/quill-photo', JSON.stringify({ url: photo.url, thumbnailUrl: photo.thumbnailUrl }));
+  }
+
+  onFolderDragStart(event: DragEvent, folder: EntityPhotoFolder): void {
+    if (!event.dataTransfer) return;
+    this.dragItem = { kind: 'folder', id: folder.id };
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('application/quill-gallery-item', folder.id);
+  }
+
+  onGalleryDragEnd(): void {
+    this.dragItem = null;
+    this.folderDropTarget.set(null);
+  }
+
+  /**
+   * Whether the item being dragged can be dropped into `target` (a folder id, or
+   * ROOT_FOLDER_KEY for the top level): not where it already is, and a folder
+   * never into itself or anything beneath it.
+   */
+  private canDropInto(target: string): boolean {
+    const item = this.dragItem;
+    if (!item) return false;
+    const targetId = target === ROOT_FOLDER_KEY ? null : target;
+    if (item.kind === 'photo') {
+      const photo = this.entity()?.photos?.find(p => p.url === item.url);
+      return !!photo && (photo.folderId ?? null) !== targetId;
+    }
+    const folder = this.photoFolders().find(f => f.id === item.id);
+    if (!folder || (folder.parentId ?? null) === targetId) return false;
+    if (!targetId) return true;
+    return !folderPath(this.photoFolders(), targetId).some(f => f.id === folder.id);
+  }
+
+  onFolderDragOver(event: DragEvent, target: string): void {
+    if (!this.canDropInto(target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    this.folderDropTarget.set(target);
+  }
+
+  onFolderDragLeave(event: DragEvent, target: string): void {
+    const related = event.relatedTarget as Node | null;
+    if ((event.currentTarget as HTMLElement).contains(related)) return;
+    if (this.folderDropTarget() === target) this.folderDropTarget.set(null);
+  }
+
+  onFolderDrop(event: DragEvent, target: string): void {
+    const item = this.dragItem;
+    const allowed = this.canDropInto(target);
+    this.onGalleryDragEnd();
+    if (!item || !allowed) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const folderId = target === ROOT_FOLDER_KEY ? null : target;
+    if (item.kind === 'photo') this.movePhotosIntoFolder([item.url], folderId);
+    else this.moveFolderInto(item.id, folderId);
+  }
+
+  openFolder(folderId: string | null): void {
+    if (folderId === this.activeFolderId()) return;
+    this.currentFolderId.set(folderId);
+    this.showAllPhotos.set(false);
+    this.sortingPhotos.set(false);
+  }
+
+  folderLabel(folderId: string | null): string {
+    return folderId ? this.photoFolders().find(f => f.id === folderId)?.name ?? 'folder' : 'All photos';
+  }
+
+  createFolder(): void {
+    const entityId = this.entity()?.id;
+    if (!entityId) return;
+    const parentId = this.activeFolderId();
+    this.dialog
+      .open<FolderNameDialogComponent, FolderNameDialogData, string>(FolderNameDialogComponent, {
+        data: { title: parentId ? `New folder in ${this.folderLabel(parentId)}` : 'New folder', confirm: 'Create' },
+      })
+      .afterClosed()
+      .subscribe(name => {
+        if (!name) return;
+        this.entityService.createPhotoFolder(entityId, name, parentId).subscribe({
+          next: updated => this.entity.set(updated),
+          error: (err: HttpErrorResponse) => this.reportFolderError(err, 'Could not create folder'),
+        });
+      });
+  }
+
+  renameFolder(folder: EntityPhotoFolder): void {
+    const entityId = this.entity()?.id;
+    if (!entityId) return;
+    this.dialog
+      .open<FolderNameDialogComponent, FolderNameDialogData, string>(FolderNameDialogComponent, {
+        data: { title: 'Rename folder', confirm: 'Rename', name: folder.name },
+      })
+      .afterClosed()
+      .subscribe(name => {
+        if (!name || name === folder.name) return;
+        this.entityService.updatePhotoFolder(entityId, folder.id, { name }).subscribe({
+          next: updated => this.entity.set(updated),
+          error: (err: HttpErrorResponse) => this.reportFolderError(err, 'Could not rename folder'),
+        });
+      });
+  }
+
+  /** Deletes a folder after confirming. Nothing inside is deleted — it moves up a level. */
+  deleteFolder(folder: EntityPhotoFolder): void {
+    const entityId = this.entity()?.id;
+    if (!entityId) return;
+    const count = this.folderCounts().get(folder.id) ?? 0;
+    const hasSubfolders = this.photoFolders().some(f => f.parentId === folder.id);
+    const destination = this.folderLabel(folder.parentId ?? null);
+    const contents = count || hasSubfolders
+      ? ` Everything in it${count ? ` (${count} photo${count === 1 ? '' : 's'})` : ''} will move to ${destination}; no photos are deleted.`
+      : '';
+    this.dialog
+      .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
+        data: { title: 'Delete folder?', message: `Delete the folder "${folder.name}"?${contents}`, confirm: 'Delete folder' },
+      })
+      .afterClosed()
+      .subscribe(ok => {
+        if (!ok) return;
+        this.entityService.deletePhotoFolder(entityId, folder.id).subscribe({
+          next: updated => this.entity.set(updated),
+          error: (err: HttpErrorResponse) => this.reportFolderError(err, 'Could not delete folder'),
+        });
+      });
+  }
+
+  /** "Move to folder" from a photo's menu — the keyboard and touch alternative to dragging. */
+  moveMenuPhotoToFolder(folderId: string | null): void {
+    const photo = this.photoMenuPhoto;
+    this.photoMenuPhoto = null;
+    if (!photo) return;
+    this.movePhotosIntoFolder([photo.url], folderId);
+  }
+
+  private movePhotosIntoFolder(urls: string[], folderId: string | null): void {
+    const entity = this.entity();
+    if (!entity) return;
+    // File them locally first so the photo leaves the grid as soon as it is dropped.
+    const wanted = new Set(urls);
+    const previous = entity;
+    this.entity.set({
+      ...entity,
+      photos: (entity.photos ?? []).map(p => {
+        if (!wanted.has(p.url)) return p;
+        const { folderId: _old, ...rest } = p;
+        return folderId ? { ...rest, folderId } : rest;
+      }),
+    });
+    if (this.lightboxOpen()) this.closeLightbox();
+    this.entityService.movePhotosToFolder(entity.id, urls, folderId).subscribe({
+      next: updated => {
+        this.entity.set(updated);
+        this.snackBar.open(`Moved to ${this.folderLabel(folderId)}`, undefined, { duration: 2500 });
+      },
+      error: (err: HttpErrorResponse) => {
+        this.entity.set(previous);
+        this.reportFolderError(err, 'Move failed');
+      },
+    });
+  }
+
+  private moveFolderInto(id: string, parentId: string | null): void {
+    const entityId = this.entity()?.id;
+    if (!entityId) return;
+    this.entityService.updatePhotoFolder(entityId, id, { parentId }).subscribe({
+      next: updated => this.entity.set(updated),
+      error: (err: HttpErrorResponse) => this.reportFolderError(err, 'Move failed'),
+    });
+  }
+
+  private reportFolderError(err: HttpErrorResponse, fallback: string): void {
+    const reason = typeof err?.error?.error === 'string' ? err.error.error : fallback;
+    this.snackBar.open(reason, undefined, { duration: 4000 });
   }
 
   onTimelineCardDragOver(event: DragEvent, ev: TimelineEvent): void {
@@ -710,7 +926,7 @@ export class EntityDetailComponent implements OnDestroy {
         label: 'Profile',
       });
     }
-    this.visiblePhotos().forEach((p, i) => {
+    this.libraryPhotos().forEach((p, i) => {
       if (sources.some(s => s.url === p.url)) return;
       if (this.isVideo(p.url)) return; // videos can't be used as a reference image
       sources.push({ url: p.url, thumbnailUrl: p.thumbnailUrl, label: `Photo ${i + 1}` });
@@ -728,9 +944,10 @@ export class EntityDetailComponent implements OnDestroy {
       if (!result) return;
       const entityId = this.entity()?.id;
       if (!entityId) return;
+      const folderId = this.activeFolderId();
       this.photoGenerating.set(true);
       this.entityService.generateImage(result.prompt, result.referenceImageUrl).pipe(
-        concatMap(({ url, thumbnailUrl }) => this.entityService.addPhoto(entityId, url, thumbnailUrl))
+        concatMap(({ url, thumbnailUrl }) => this.entityService.addPhoto(entityId, url, thumbnailUrl, false, folderId))
       ).subscribe({
         next: (updated) => {
           this.entity.set(updated);
@@ -747,12 +964,13 @@ export class EntityDetailComponent implements OnDestroy {
   private uploadPhotoFiles(files: File[]): void {
     const entityId = this.entity()?.id;
     if (!entityId) return;
+    const folderId = this.activeFolderId();
     this.photoUploading.set(true);
     // Photos are shrunk in the browser first — see prepareImageForUpload().
     from(Promise.all(files.map(f => prepareImageForUpload(f)))).pipe(
       concatMap(prepared => forkJoin(prepared.map(f => this.entityService.uploadThumbnail(f)))),
       concatMap(results => from(results)),
-      concatMap(({ url, thumbnailUrl }) => this.entityService.addPhoto(entityId, url, thumbnailUrl))
+      concatMap(({ url, thumbnailUrl }) => this.entityService.addPhoto(entityId, url, thumbnailUrl, false, folderId))
     ).subscribe({
       next: (updated) => this.entity.set(updated),
       error: (err: HttpErrorResponse) => {
@@ -979,6 +1197,7 @@ export class EntityDetailComponent implements OnDestroy {
     this._photoPressHandled = true;
     this.photoMenuPhoto = photo;
     this.photoMenuIsVideo.set(this.isVideo(photo.url));
+    this.photoMenuFolderId.set(photo.folderId ?? null);
     this.photoMenuPos.set({ x, y });
     this.photoMenuTrigger()?.openMenu();
   }

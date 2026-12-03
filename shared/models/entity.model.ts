@@ -40,6 +40,34 @@ export interface EntityPhoto {
     thumbnailUrl: string;
     caption?: string;
     hidden?: boolean;
+    /** The photo folder this lives in; absent means the top level of the gallery. */
+    folderId?: string;
+}
+
+/**
+ * A folder in an entity's photo gallery. Folders nest through `parentId`
+ * (absent = top level); photos point at their folder through `folderId`.
+ */
+export interface EntityPhotoFolder {
+    id: string;
+    name: string;
+    parentId?: string;
+}
+
+/** Ids of `folderId` and every folder nested beneath it, at any depth. */
+export function photoFolderSubtree(folders: EntityPhotoFolder[], folderId: string): Set<string> {
+    const ids = new Set<string>([folderId]);
+    let grew = true;
+    while (grew) {
+        grew = false;
+        for (const f of folders) {
+            if (f.parentId && ids.has(f.parentId) && !ids.has(f.id)) {
+                ids.add(f.id);
+                grew = true;
+            }
+        }
+    }
+    return ids;
 }
 
 export interface Entity extends AuditedRecord {
@@ -71,5 +99,6 @@ export interface Entity extends AuditedRecord {
      *  narrator, the narration), relative to the reader's speed: 1 = the same. */
     voiceRate?: number;
     photos?: EntityPhoto[];
+    photoFolders?: EntityPhotoFolder[];
     location?: EntityLocation;
 }

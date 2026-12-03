@@ -272,8 +272,33 @@ export class EntityService {
     return this.http.patch<void>(`${this.apiUrl}/reorder`, { ids });
   }
 
-  addPhoto(entityId: string, url: string, thumbnailUrl: string, hidden = false): Observable<Entity> {
-    return this.http.post<Entity>(`${this.apiUrl}/${entityId}/photos`, { url, thumbnailUrl, hidden });
+  addPhoto(entityId: string, url: string, thumbnailUrl: string, hidden = false, folderId?: string | null): Observable<Entity> {
+    return this.http.post<Entity>(`${this.apiUrl}/${entityId}/photos`, {
+      url, thumbnailUrl, hidden, ...(folderId ? { folderId } : {}),
+    });
+  }
+
+  createPhotoFolder(entityId: string, name: string, parentId: string | null): Observable<Entity> {
+    return this.http.post<Entity>(`${this.apiUrl}/${entityId}/photo-folders`, { name, parentId });
+  }
+
+  /** Renames a folder and/or moves it (`parentId: null` = top level). */
+  updatePhotoFolder(
+    entityId: string,
+    folderId: string,
+    changes: { name?: string; parentId?: string | null },
+  ): Observable<Entity> {
+    return this.http.patch<Entity>(`${this.apiUrl}/${entityId}/photo-folders/${folderId}`, changes);
+  }
+
+  /** Deletes a folder; what was in it moves up a level — no photo is deleted. */
+  deletePhotoFolder(entityId: string, folderId: string): Observable<Entity> {
+    return this.http.delete<Entity>(`${this.apiUrl}/${entityId}/photo-folders/${folderId}`);
+  }
+
+  /** Files photos (by URL) into a folder; `null` moves them to the top level. */
+  movePhotosToFolder(entityId: string, urls: string[], folderId: string | null): Observable<Entity> {
+    return this.http.patch<Entity>(`${this.apiUrl}/${entityId}/photos/folder`, { urls, folderId });
   }
 
   setProfilePhoto(entityId: string, url: string, thumbnailUrl: string): Observable<Entity> {

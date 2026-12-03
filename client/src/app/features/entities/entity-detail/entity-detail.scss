@@ -215,6 +215,122 @@
   }
 }
 
+// ── Photo folders ─────────────────────────────────────────
+// Narrow screens drop the "New folder" label; the icon and aria-label remain.
+@media (max-width: 599px) {
+  .new-folder-label { display: none; }
+}
+
+.folder-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-bottom: 12px;
+}
+
+.folder-crumb {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--mat-sys-primary);
+  cursor: pointer;
+  transition: background 0.15s;
+
+  mat-icon { font-size: 18px; width: 18px; height: 18px; }
+
+  &:hover { background: color-mix(in srgb, var(--mat-sys-primary) 8%, transparent); }
+  &:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: 2px; }
+
+  &--current {
+    color: var(--mat-sys-on-surface);
+    cursor: default;
+    &:hover { background: none; }
+  }
+
+  &--drop {
+    background: color-mix(in srgb, var(--mat-sys-primary) 16%, transparent);
+    outline: 2px dashed var(--mat-sys-primary);
+    outline-offset: -2px;
+  }
+}
+
+.folder-crumb-sep {
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.folder-card {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--mat-sys-primary) 6%, var(--mat-sys-surface-container, #f3f0f4));
+  border: 1px solid var(--mat-sys-outline-variant, #cac4d0);
+  transition: background 0.15s, border-color 0.15s, transform 0.15s;
+  -webkit-touch-callout: none;
+  user-select: none;
+
+  &:hover { background: color-mix(in srgb, var(--mat-sys-primary) 10%, var(--mat-sys-surface-container, #f3f0f4)); }
+
+  &--drop {
+    background: color-mix(in srgb, var(--mat-sys-primary) 18%, var(--mat-sys-surface-container, #f3f0f4));
+    border: 2px dashed var(--mat-sys-primary);
+    transform: scale(1.03);
+  }
+}
+
+.folder-card-open {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px;
+  cursor: pointer;
+  text-align: center;
+  border-radius: 8px;
+
+  &:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: 2px; }
+}
+
+.folder-card-icon {
+  font-size: 56px;
+  width: 56px;
+  height: 56px;
+  color: var(--mat-sys-primary);
+}
+
+.folder-card-name {
+  max-width: 100%;
+  font-weight: 500;
+  color: var(--mat-sys-on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-card-count {
+  font-size: 0.8rem;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.folder-card-menu {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+
 .pin-gate {
   position: relative;
   min-height: 200px;

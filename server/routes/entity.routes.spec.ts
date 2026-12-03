@@ -211,3 +211,124 @@ describe('POST /:id/photos/:index/move', () => {
     expect(fake.container('entities').get('e-a')!.photos).toHaveLength(1);
   });
 });
+
+describe('photo folders', () => {
+  const A = 'https://blob/x.png';
+
+  async function createFolder(name: string, parentId?: string) {
+    const res = await request(app)
+      .post('/api/entities/e-a/photo-folders')
+      .set('x-test-user', USER_A)
+      .send({ name, parentId });
+    expect(res.status).toBe(201);
+    return res.body.photoFolders.at(-1) as { id: string; name: string; parentId?: string };
+  }
+
+  it('creates a folder with a trimmed name, nested under a parent', async () => {
+    const trips = await createFolder('  Trips  ');
+    const yellowstone = await createFolder('Yellowstone', trips.id);
+    expect(trips.name).toBe('Trips');
+    expect(trips.parentId).toBeUndefined();
+    expect(yellowstone.parentId).toBe(trips.id);
+  });
+
+  it('rejects a blank name, an unknown parent, and another user’s entity', async () => {
+    const post = (id: string, body: object) =>
+      request(app).post(`/api/entities/${id}/photo-folders`).set('x-test-user', USER_A).send(body);
+    expect((await post('e-a', { name: '   ' })).status).toBe(400);
+    expect((await post('e-a', { name: 'X', parentId: 'nope' })).status).toBe(400);
+    expect((await post('e-b', { name: 'X' })).status).toBe(404);
+  });
+
+  it('files photos into a folder by URL and back out to the top level', async () => {
+    const trips = await createFolder('Trips');
+    const into = await request(app)
+      .patch('/api/entities/e-a/photos/folder')
+      .set('x-test-user', USER_A)
+      .send({ urls: [A], folderId: trips.id });
+    expect(into.status).toBe(200);
+    expect(into.body.photos[0].folderId).toBe(trips.id);
+
+    const out = await request(app)
+      .patch('/api/entities/e-a/photos/folder')
+      .set('x-test-user', USER_A)
+      .send({ urls: [A], folderId: null });
+    expect(out.body.photos[0]).not.toHaveProperty('folderId');
+  });
+
+  it('refuses to file photos into a folder that does not exist', async () => {
+    const res = await request(app)
+      .patch('/api/entities/e-a/photos/folder')
+      .set('x-test-user', USER_A)
+      .send({ urls: [A], folderId: 'nope' });
+    expect(res.status).toBe(400);
+  });
+
+  it('renames and re-parents a folder, but never inside itself', async () => {
+    const a = await createFolder('A');
+    const b = await createFolder('B', a.id);
+    const patch = (folderId: string, body: object) =>
+      request(app).patch(`/api/entities/e-a/photo-folders/${folderId}`).set('x-test-user', USER_A).send(body);
+
+    const renamed = await patch(a.id, { name: 'Alpha' });
+    expect(renamed.body.photoFolders.find((f: { id: string }) => f.id === a.id).name).toBe('Alpha');
+
+    expect((await patch(a.id, { parentId: b.id })).status).toBe(400);
+    expect((await patch(a.id, { parentId: a.id })).status).toBe(400);
+
+    const lifted = await patch(b.id, { parentId: null });
+    expect(lifted.body.photoFolders.find((f: { id: string }) => f.id === b.id).parentId).toBeUndefined();
+  });
+
+  it('deleting a folder moves its photos and subfolders up a level and keeps the blobs', async () => {
+    const { deleteBlob } = jest.requireMock('../services/storage');
+    const outer = await createFolder('Outer');
+    const inner = await createFolder('Inner', outer.id);
+    const child = await createFolder('Child', inner.id);
+    await request(app)
+      .patch('/api/entities/e-a/photos/folder')
+      .set('x-test-user', USER_A)
+      .send({ urls: [A], folderId: inner.id });
+
+    const res = await request(app)
+      .delete(`/api/entities/e-a/photo-folders/${inner.id}`)
+      .set('x-test-user', USER_A);
+    expect(res.status).toBe(200);
+    expect(res.body.photos).toHaveLength(1);
+    expect(res.body.photos[0].folderId).toBe(outer.id);
+    expect(res.body.photoFolders.map((f: { id: string }) => f.id)).toEqual([outer.id, child.id]);
+    expect(res.body.photoFolders[1].parentId).toBe(outer.id);
+    expect(deleteBlob).not.toHaveBeenCalled();
+  });
+
+  it('PUT /:id cannot clobber folders', async () => {
+    await createFolder('Keep me');
+    const res = await request(app)
+      .put('/api/entities/e-a')
+      .set('x-test-user', USER_A)
+      .send({ name: 'Arthur', type: 'PERSON', seriesId: 's-a', photoFolders: [] });
+    expect(res.body.photoFolders).toHaveLength(1);
+  });
+
+  it('a photo moved to another entity drops its folder', async () => {
+    const trips = await createFolder('Trips');
+    await request(app)
+      .patch('/api/entities/e-a/photos/folder')
+      .set('x-test-user', USER_A)
+      .send({ urls: [A], folderId: trips.id });
+    const res = await request(app)
+      .post('/api/entities/e-a/photos/0/move')
+      .set('x-test-user', USER_A)
+      .send({ targetEntityId: 'e-narrator' });
+    expect(res.body.target.photos[0]).not.toHaveProperty('folderId');
+  });
+
+  it('POST /:id/photos files a new upload into an existing folder only', async () => {
+    const trips = await createFolder('Trips');
+    const add = (folderId: string) =>
+      request(app).post('/api/entities/e-a/photos').set('x-test-user', USER_A)
+        .send({ url: `https://blob/${folderId}.png`, thumbnailUrl: 'https://blob/t.png', folderId });
+    expect((await add(trips.id)).body.photos.at(-1).folderId).toBe(trips.id);
+    expect((await add('gone')).body.photos.at(-1)).not.toHaveProperty('folderId');
+  });
+});
