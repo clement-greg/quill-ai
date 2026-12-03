@@ -139,6 +139,23 @@
   ::ng-deep .entity-reference,
   ::ng-deep .note-indicator { padding: 0 1px; }
   ::ng-deep img { max-width: 100%; }
+  /* Inline photo references: mirror the editor's 18px icon box (see
+     rich-text-editor.scss) so pages count and preview as they render. */
+  ::ng-deep .photo-ref-icon {
+    display: inline-block;
+    vertical-align: middle;
+    margin: 0 1px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    overflow: hidden;
+    line-height: 0;
+  }
+  ::ng-deep .photo-ref-icon img {
+    display: block;
+    width: 18px;
+    height: 18px;
+    object-fit: cover;
+  }
 }
 
 /* ── Minimap ─────────────────────────────────────────── */
