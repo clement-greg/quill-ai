@@ -4,7 +4,8 @@ import config from '../config';
 import { modelFor } from '../services/ai-models';
 import { getContainer } from '../services/cosmos';
 import { deleteBlob } from '../services/storage';
-import { Entity } from '../../shared/models/entity.model';
+import { randomUUID } from 'crypto';
+import { Entity, EntityPhotoFolder, photoFolderSubtree } from '../../shared/models/entity.model';
 import { Chapter } from '../../shared/models/chapter.model';
 import { Book } from '../../shared/models/book.model';
 import { TimelineEvent } from '../../shared/models/timeline-event.model';
@@ -351,6 +352,8 @@ router.put('/:id', async (req: Request, res: Response) => {
       // Photos are managed exclusively through POST/DELETE /photos endpoints;
       // always preserve them so a stale client draft cannot clobber them.
       photos: existing.photos,
+      // Same for the folders the photos are filed in.
+      photoFolders: existing.photoFolders,
       modifiedBy: req.user!.email,
       modifiedAt: new Date().toISOString(),
     };
@@ -520,7 +523,9 @@ router.delete('/:id', async (req: Request, res: Response) => {
 router.post('/:id/photos', async (req: Request, res: Response) => {
   try {
     const id = req.params['id'] as string;
-    const { url, thumbnailUrl, caption, hidden } = req.body as { url?: string; thumbnailUrl?: string; caption?: string; hidden?: boolean };
+    const { url, thumbnailUrl, caption, hidden, folderId } = req.body as {
+      url?: string; thumbnailUrl?: string; caption?: string; hidden?: boolean; folderId?: string;
+    };
     if (!url || !thumbnailUrl) {
       res.status(400).json({ error: 'url and thumbnailUrl are required' });
       return;
@@ -530,7 +535,14 @@ router.post('/:id/photos', async (req: Request, res: Response) => {
       res.status(404).json({ error: 'Entity not found' });
       return;
     }
-    const newPhoto = { url, thumbnailUrl, ...(caption ? { caption } : {}), ...(hidden ? { hidden: true } : {}) };
+    // A folder that no longer exists files the photo at the top level instead.
+    const inFolder = !!folderId && (existing.photoFolders ?? []).some(f => f.id === folderId);
+    const newPhoto = {
+      url, thumbnailUrl,
+      ...(caption ? { caption } : {}),
+      ...(hidden ? { hidden: true } : {}),
+      ...(inFolder ? { folderId } : {}),
+    };
     const photos = [...(existing.photos ?? []), newPhoto];
     const updated: Entity = { ...existing, photos, modifiedBy: req.user!.email, modifiedAt: new Date().toISOString() };
     const { resource } = await container.item(id, id).replace<Entity>(updated);
@@ -593,6 +605,187 @@ router.patch('/:id/photos/visibility', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('Error updating photo visibility:', err);
     res.status(500).json({ error: 'Failed to update photo visibility' });
+  }
+});
+
+// ── Photo folders ──────────────────────────────────────────────────────────
+// Folders live on the entity (`photoFolders`) and nest via `parentId`; a photo
+// is filed by its `folderId`. Photos are addressed by URL here rather than by
+// index, so a drag that races another edit can't file the wrong photo.
+
+function cleanFolderName(name: unknown): string | null {
+  if (typeof name !== 'string') return null;
+  const trimmed = name.trim().slice(0, 100);
+  return trimmed || null;
+}
+
+// POST create a photo folder
+router.post('/:id/photo-folders', async (req: Request, res: Response) => {
+  try {
+    const id = req.params['id'] as string;
+    const { name, parentId } = req.body as { name?: string; parentId?: string | null };
+    const folderName = cleanFolderName(name);
+    if (!folderName) {
+      res.status(400).json({ error: 'name is required' });
+      return;
+    }
+    const existing = await readOwnedItem<Entity>(container, id, id, req);
+    if (!existing) {
+      res.status(404).json({ error: 'Entity not found' });
+      return;
+    }
+    const folders = existing.photoFolders ?? [];
+    if (parentId && !folders.some(f => f.id === parentId)) {
+      res.status(400).json({ error: 'Parent folder not found' });
+      return;
+    }
+    const folder: EntityPhotoFolder = { id: randomUUID(), name: folderName, ...(parentId ? { parentId } : {}) };
+    const updated: Entity = {
+      ...existing,
+      photoFolders: [...folders, folder],
+      modifiedBy: req.user!.email,
+      modifiedAt: new Date().toISOString(),
+    };
+    const { resource } = await container.item(id, id).replace<Entity>(updated);
+    res.status(201).json(resource);
+  } catch (err) {
+    console.error('Error creating photo folder:', err);
+    res.status(500).json({ error: 'Failed to create photo folder' });
+  }
+});
+
+// PATCH rename a photo folder and/or move it under another folder
+// (`parentId: null` moves it to the top level).
+router.patch('/:id/photo-folders/:folderId', async (req: Request, res: Response) => {
+  try {
+    const id = req.params['id'] as string;
+    const folderId = req.params['folderId'] as string;
+    const body = req.body as { name?: string; parentId?: string | null };
+    const existing = await readOwnedItem<Entity>(container, id, id, req);
+    if (!existing) {
+      res.status(404).json({ error: 'Entity not found' });
+      return;
+    }
+    const folders = existing.photoFolders ?? [];
+    const folder = folders.find(f => f.id === folderId);
+    if (!folder) {
+      res.status(404).json({ error: 'Folder not found' });
+      return;
+    }
+    const next: EntityPhotoFolder = { ...folder };
+    if (body.name !== undefined) {
+      const folderName = cleanFolderName(body.name);
+      if (!folderName) {
+        res.status(400).json({ error: 'name cannot be empty' });
+        return;
+      }
+      next.name = folderName;
+    }
+    if (body.parentId !== undefined) {
+      if (body.parentId === null) {
+        delete next.parentId;
+      } else {
+        if (!folders.some(f => f.id === body.parentId)) {
+          res.status(400).json({ error: 'Parent folder not found' });
+          return;
+        }
+        // A folder can't go inside itself or anything beneath it.
+        if (photoFolderSubtree(folders, folderId).has(body.parentId)) {
+          res.status(400).json({ error: 'A folder cannot be moved inside itself' });
+          return;
+        }
+        next.parentId = body.parentId;
+      }
+    }
+    const updated: Entity = {
+      ...existing,
+      photoFolders: folders.map(f => (f.id === folderId ? next : f)),
+      modifiedBy: req.user!.email,
+      modifiedAt: new Date().toISOString(),
+    };
+    const { resource } = await container.item(id, id).replace<Entity>(updated);
+    res.json(resource);
+  } catch (err) {
+    console.error('Error updating photo folder:', err);
+    res.status(500).json({ error: 'Failed to update photo folder' });
+  }
+});
+
+// DELETE a photo folder. Nothing in it is deleted: its photos and subfolders
+// move up into the folder that contained it.
+router.delete('/:id/photo-folders/:folderId', async (req: Request, res: Response) => {
+  try {
+    const id = req.params['id'] as string;
+    const folderId = req.params['folderId'] as string;
+    const existing = await readOwnedItem<Entity>(container, id, id, req);
+    if (!existing) {
+      res.status(404).json({ error: 'Entity not found' });
+      return;
+    }
+    const folders = existing.photoFolders ?? [];
+    const folder = folders.find(f => f.id === folderId);
+    if (!folder) {
+      res.status(404).json({ error: 'Folder not found' });
+      return;
+    }
+    const parentId = folder.parentId;
+    const reparent = <T extends { parentId?: string }>(item: T): T => {
+      const { parentId: _old, ...rest } = item;
+      return (parentId ? { ...rest, parentId } : rest) as T;
+    };
+    const photoFolders = folders
+      .filter(f => f.id !== folderId)
+      .map(f => (f.parentId === folderId ? reparent(f) : f));
+    const photos = (existing.photos ?? []).map(p => {
+      if (p.folderId !== folderId) return p;
+      const { folderId: _old, ...rest } = p;
+      return parentId ? { ...rest, folderId: parentId } : rest;
+    });
+    const updated: Entity = {
+      ...existing,
+      photoFolders,
+      photos,
+      modifiedBy: req.user!.email,
+      modifiedAt: new Date().toISOString(),
+    };
+    const { resource } = await container.item(id, id).replace<Entity>(updated);
+    res.json(resource);
+  } catch (err) {
+    console.error('Error deleting photo folder:', err);
+    res.status(500).json({ error: 'Failed to delete photo folder' });
+  }
+});
+
+// PATCH file photos (by URL) into a folder; `folderId: null` moves them to the top level.
+router.patch('/:id/photos/folder', async (req: Request, res: Response) => {
+  try {
+    const id = req.params['id'] as string;
+    const { urls, folderId } = req.body as { urls?: string[]; folderId?: string | null };
+    if (!Array.isArray(urls) || urls.length === 0 || folderId === undefined) {
+      res.status(400).json({ error: 'urls (non-empty array) and folderId (string or null) are required' });
+      return;
+    }
+    const existing = await readOwnedItem<Entity>(container, id, id, req);
+    if (!existing) {
+      res.status(404).json({ error: 'Entity not found' });
+      return;
+    }
+    if (folderId !== null && !(existing.photoFolders ?? []).some(f => f.id === folderId)) {
+      res.status(400).json({ error: 'Folder not found' });
+      return;
+    }
+    const wanted = new Set(urls);
+    const photos = (existing.photos ?? []).map(p => {
+      if (!wanted.has(p.url)) return p;
+      const { folderId: _old, ...rest } = p;
+      return folderId ? { ...rest, folderId } : rest;
+    });
+    const updated: Entity = { ...existing, photos, modifiedBy: req.user!.email, modifiedAt: new Date().toISOString() };
+    const { resource } = await container.item(id, id).replace<Entity>(updated);
+    res.json(resource);
+  } catch (err) {
+    console.error('Error filing photos:', err);
+    res.status(500).json({ error: 'Failed to move photos to folder' });
   }
 });
 
@@ -660,7 +853,9 @@ router.post('/:id/photos/:index/move', async (req: Request, res: Response) => {
     }
 
     const stamp = { modifiedBy: req.user!.email, modifiedAt: new Date().toISOString() };
-    const updatedTarget: Entity = { ...target, photos: [...(target.photos ?? []), photo], ...stamp };
+    // Folders belong to the source entity, so the photo lands at the target's top level.
+    const { folderId: _folderId, ...movedPhoto } = photo;
+    const updatedTarget: Entity = { ...target, photos: [...(target.photos ?? []), movedPhoto], ...stamp };
     const { resource: savedTarget } = await container
       .item(targetEntityId, targetEntityId)
       .replace<Entity>(updatedTarget);

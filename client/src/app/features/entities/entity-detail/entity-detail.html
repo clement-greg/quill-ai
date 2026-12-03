@@ -40,11 +40,17 @@
     <section class="detail-section">
       <h2 class="section-title">
         <span class="photos-title-tap" (click)="onPhotosTitleTap()">Photos</span>
-        @if (visiblePhotos().length > 0) {
-          <span class="section-count">{{ visiblePhotos().length }}</span>
+        @if (libraryPhotos().length > 0) {
+          <span class="section-count">{{ libraryPhotos().length }}</span>
         }
         @if (!sortingPhotos()) {
           <div class="photos-actions">
+            <button mat-stroked-button class="section-action"
+                    (click)="createFolder()"
+                    aria-label="New folder">
+              <mat-icon>create_new_folder</mat-icon>
+              <span class="new-folder-label">New folder</span>
+            </button>
             @if (visiblePhotos().length > 1) {
               <button mat-stroked-button class="section-action"
                       (click)="enterSortMode()"
@@ -171,16 +177,98 @@
              (dragover)="onPhotoDragOver($event)"
              (dragleave)="onPhotoDragLeave($event)"
              (drop)="onPhotosDrop($event)">
-          @if (visiblePhotos().length === 0 && !photoGenerating()) {
+          @if (activeFolderId() !== null) {
+            <nav class="folder-breadcrumb" aria-label="Photo folders">
+              <button class="folder-crumb"
+                      [class.folder-crumb--drop]="folderDropTarget() === ROOT_FOLDER_KEY"
+                      (click)="openFolder(null)"
+                      (dragover)="onFolderDragOver($event, ROOT_FOLDER_KEY)"
+                      (dragleave)="onFolderDragLeave($event, ROOT_FOLDER_KEY)"
+                      (drop)="onFolderDrop($event, ROOT_FOLDER_KEY)">
+                <mat-icon>photo_library</mat-icon>
+                All photos
+              </button>
+              @for (crumb of folderBreadcrumb(); track crumb.id; let last = $last) {
+                <mat-icon class="folder-crumb-sep" aria-hidden="true">chevron_right</mat-icon>
+                @if (last) {
+                  <span class="folder-crumb folder-crumb--current" aria-current="page">
+                    <mat-icon>folder_open</mat-icon>
+                    {{ crumb.name }}
+                  </span>
+                } @else {
+                  <button class="folder-crumb"
+                          [class.folder-crumb--drop]="folderDropTarget() === crumb.id"
+                          (click)="openFolder(crumb.id)"
+                          (dragover)="onFolderDragOver($event, crumb.id)"
+                          (dragleave)="onFolderDragLeave($event, crumb.id)"
+                          (drop)="onFolderDrop($event, crumb.id)">
+                    {{ crumb.name }}
+                  </button>
+                }
+              }
+            </nav>
+          }
+          @if (libraryPhotos().length === 0 && photoFolders().length === 0 && !photoGenerating()) {
             <p class="empty-hint">No photos added yet. Add photos or videos, or drag &amp; drop here.</p>
+          } @else if (visiblePhotos().length === 0 && visibleFolders().length === 0 && !photoGenerating()) {
+            <p class="empty-hint">
+              @if (activeFolderId() !== null) {
+                This folder is empty. Drag photos onto it, or add photos while it's open.
+              } @else {
+                No photos at the top level — they're all in folders.
+              }
+            </p>
           } @else {
             <div class="photo-grid">
+              @for (folder of visibleFolders(); track folder.id) {
+                <div class="folder-card"
+                     [class.folder-card--drop]="folderDropTarget() === folder.id"
+                     draggable="true"
+                     (dragstart)="onFolderDragStart($event, folder)"
+                     (dragend)="onGalleryDragEnd()"
+                     (dragover)="onFolderDragOver($event, folder.id)"
+                     (dragleave)="onFolderDragLeave($event, folder.id)"
+                     (drop)="onFolderDrop($event, folder.id)"
+                     (contextmenu)="$event.preventDefault(); folderMenuTrigger.openMenu()">
+                  <button class="folder-card-open" (click)="openFolder(folder.id)"
+                          [attr.aria-label]="'Open folder ' + folder.name + ', ' + (folderCounts().get(folder.id) ?? 0) + ' photos'">
+                    <mat-icon class="folder-card-icon" aria-hidden="true">
+                      {{ folderDropTarget() === folder.id ? 'folder_open' : 'folder' }}
+                    </mat-icon>
+                    <span class="folder-card-name">{{ folder.name }}</span>
+                    <span class="folder-card-count">
+                      {{ folderCounts().get(folder.id) ?? 0 }} photo{{ folderCounts().get(folder.id) === 1 ? '' : 's' }}
+                    </span>
+                  </button>
+                  <button mat-icon-button class="folder-card-menu"
+                          #folderMenuTrigger="matMenuTrigger"
+                          [matMenuTriggerFor]="folderMenu"
+                          [attr.aria-label]="'Folder actions for ' + folder.name">
+                    <mat-icon>more_vert</mat-icon>
+                  </button>
+                  <mat-menu #folderMenu="matMenu">
+                    <button mat-menu-item (click)="openFolder(folder.id)">
+                      <mat-icon>folder_open</mat-icon>
+                      <span>Open</span>
+                    </button>
+                    <button mat-menu-item (click)="renameFolder(folder)">
+                      <mat-icon>edit</mat-icon>
+                      <span>Rename</span>
+                    </button>
+                    <button mat-menu-item (click)="deleteFolder(folder)">
+                      <mat-icon>delete</mat-icon>
+                      <span>Delete folder</span>
+                    </button>
+                  </mat-menu>
+                </div>
+              }
               @if (photoGenerating()) {
                 <div class="photo-card photo-card--skeleton" aria-label="Generating image…" aria-busy="true"></div>
               }
               @for (photo of displayedPhotos(); track photo.url) {
                 <button class="photo-card" appLazyRender #photoTile="lazyRender"
                         draggable="true" (dragstart)="onPhotoDragStart($event, photo)"
+                        (dragend)="onGalleryDragEnd()"
                         (click)="onPhotoCardClick($index)"
                         (pointerdown)="onPhotoCardPointerDown($event, photo)"
                         (pointermove)="onPhotoCardPointerMove($event)"
@@ -228,10 +316,33 @@
                   <span>Clothes swap</span>
                 </button>
               }
+              @if (photoFolders().length > 0) {
+                <button mat-menu-item [matMenuTriggerFor]="moveToFolderMenu">
+                  <mat-icon>folder</mat-icon>
+                  <span>Move to folder</span>
+                </button>
+              }
               <button mat-menu-item (click)="moveMenuPhotoToEntity()">
                 <mat-icon>drive_file_move</mat-icon>
                 <span>Move to another entity…</span>
               </button>
+            </mat-menu>
+            <mat-menu #moveToFolderMenu="matMenu">
+              @if (photoMenuFolderId() !== null) {
+                <button mat-menu-item (click)="moveMenuPhotoToFolder(null)">
+                  <mat-icon>photo_library</mat-icon>
+                  <span>All photos (top level)</span>
+                </button>
+              }
+              @for (opt of folderOptions(); track opt.folder.id) {
+                @if (opt.folder.id !== photoMenuFolderId()) {
+                  <button mat-menu-item (click)="moveMenuPhotoToFolder(opt.folder.id)"
+                          [style.padding-left.px]="16 + opt.depth * 20">
+                    <mat-icon>folder</mat-icon>
+                    <span>{{ opt.folder.name }}</span>
+                  </button>
+                }
+              }
             </mat-menu>
             @if (visiblePhotos().length > PHOTO_PREVIEW_LIMIT) {
               @if (showAllPhotos()) {

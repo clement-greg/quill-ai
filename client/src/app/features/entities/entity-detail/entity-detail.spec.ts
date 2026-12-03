@@ -2,7 +2,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { EMPTY, Subject, of } from 'rxjs';
+import { EMPTY, Subject, of, throwError } from 'rxjs';
 import { Entity } from '@shared/models/entity.model';
 import { EntityDetailComponent } from './entity-detail';
 import { EntityService } from '../entity.service';
@@ -334,5 +334,137 @@ describe('EntityDetailComponent generated media landing', () => {
 
     expect(cmp.entity()?.id).toBe('e2');
     fixture.destroy();
+  });
+});
+
+describe('EntityDetailComponent photo folders', () => {
+  let movePhotosToFolder: ReturnType<typeof vi.fn>;
+  let updatePhotoFolder: ReturnType<typeof vi.fn>;
+  let addPhoto: ReturnType<typeof vi.fn>;
+  const showHiddenPhotos = signal(false);
+
+  const entity = (): Entity => ({
+    id: 'e1', name: 'Ada', type: 'PERSON', seriesId: 's1',
+    photoFolders: [
+      { id: 'trips', name: 'Trips' },
+      { id: 'ys', name: 'Yellowstone', parentId: 'trips' },
+    ],
+    photos: [
+      { url: 'top', thumbnailUrl: 'top' },
+      { url: 'in-trips', thumbnailUrl: 'in-trips', folderId: 'trips' },
+      { url: 'in-ys', thumbnailUrl: 'in-ys', folderId: 'ys' },
+    ],
+  });
+
+  beforeEach(() => {
+    movePhotosToFolder = vi.fn(() => EMPTY);
+    updatePhotoFolder = vi.fn(() => EMPTY);
+    addPhoto = vi.fn(() => EMPTY);
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: EntityService, useValue: stubService<EntityService>({ movePhotosToFolder, updatePhotoFolder, addPhoto }) },
+        { provide: TimelineEventService, useValue: stubService<TimelineEventService>() },
+        { provide: EntityRelationshipService, useValue: stubService<EntityRelationshipService>() },
+        { provide: MapService, useValue: stubService<MapService>() },
+        { provide: MatDialog, useValue: stubService<MatDialog>() },
+        { provide: MatSnackBar, useValue: { open: vi.fn() } },
+        { provide: UserSettingsService, useValue: stubService<UserSettingsService>({ showHiddenPhotos }) },
+      ],
+    });
+  });
+
+  function create() {
+    const fixture = TestBed.createComponent(EntityDetailComponent);
+    fixture.componentRef.setInput('entityId', 'e1');
+    const cmp = fixture.componentInstance;
+    cmp.entity.set(entity());
+    return cmp;
+  }
+
+  const dragEvent = () =>
+    ({ preventDefault: vi.fn(), stopPropagation: vi.fn(), dataTransfer: { setData: vi.fn(), effectAllowed: '', dropEffect: '' } }) as unknown as DragEvent;
+
+  it('shows only the browsed folder’s photos and subfolders, counting the whole library', () => {
+    const cmp = create();
+    expect(cmp.visiblePhotos().map(p => p.url)).toEqual(['top']);
+    expect(cmp.visibleFolders().map(f => f.id)).toEqual(['trips']);
+    expect(cmp.libraryPhotos()).toHaveLength(3);
+
+    cmp.openFolder('trips');
+    expect(cmp.visiblePhotos().map(p => p.url)).toEqual(['in-trips']);
+    expect(cmp.visibleFolders().map(f => f.id)).toEqual(['ys']);
+    expect(cmp.folderBreadcrumb().map(f => f.id)).toEqual(['trips']);
+    expect(cmp.folderCounts().get('trips')).toBe(2);
+  });
+
+  it('falls back to the top level when the browsed folder disappears', () => {
+    const cmp = create();
+    cmp.openFolder('ys');
+    cmp.entity.set({ ...entity(), photoFolders: [{ id: 'trips', name: 'Trips' }] });
+    expect(cmp.activeFolderId()).toBeNull();
+  });
+
+  it('maps the lightbox photo back to its index in the full photos array', () => {
+    const cmp = create();
+    cmp.openFolder('ys');
+    cmp.openLightbox(0);
+    expect(cmp.lightboxActualIndex()).toBe(2);
+  });
+
+  it('dropping a photo on a folder files it there right away', () => {
+    const cmp = create();
+    cmp.onPhotoDragStart(dragEvent(), { url: 'top' });
+    const over = dragEvent();
+    cmp.onFolderDragOver(over, 'trips');
+    expect(over.preventDefault).toHaveBeenCalled();
+    cmp.onFolderDrop(dragEvent(), 'trips');
+
+    expect(movePhotosToFolder).toHaveBeenCalledWith('e1', ['top'], 'trips');
+    expect(cmp.visiblePhotos()).toEqual([]);
+  });
+
+  it('dragging a photo onto the "All photos" breadcrumb moves it back out', () => {
+    const cmp = create();
+    cmp.openFolder('trips');
+    cmp.onPhotoDragStart(dragEvent(), { url: 'in-trips' });
+    cmp.onFolderDrop(dragEvent(), cmp.ROOT_FOLDER_KEY);
+    expect(movePhotosToFolder).toHaveBeenCalledWith('e1', ['in-trips'], null);
+  });
+
+  it('puts the photo back if the server refuses the move', () => {
+    movePhotosToFolder.mockReturnValue(throwError(() => new Error('nope')));
+    const cmp = create();
+    cmp.onPhotoDragStart(dragEvent(), { url: 'top' });
+    cmp.onFolderDrop(dragEvent(), 'trips');
+    expect(cmp.visiblePhotos().map(p => p.url)).toEqual(['top']);
+  });
+
+  it('ignores a drop where the item already is, and a folder dropped inside itself', () => {
+    const cmp = create();
+    cmp.openFolder('trips');
+    cmp.onPhotoDragStart(dragEvent(), { url: 'in-trips' });
+    const over = dragEvent();
+    cmp.onFolderDragOver(over, 'trips');
+    expect(over.preventDefault).not.toHaveBeenCalled();
+
+    cmp.onFolderDragStart(dragEvent(), { id: 'trips', name: 'Trips' });
+    cmp.onFolderDrop(dragEvent(), 'ys');
+    expect(updatePhotoFolder).not.toHaveBeenCalled();
+  });
+
+  it('dropping a folder onto another folder nests it', () => {
+    const cmp = create();
+    cmp.openFolder('trips');
+    cmp.onFolderDragStart(dragEvent(), { id: 'ys', name: 'Yellowstone', parentId: 'trips' });
+    cmp.onFolderDrop(dragEvent(), cmp.ROOT_FOLDER_KEY);
+    expect(updatePhotoFolder).toHaveBeenCalledWith('e1', 'ys', { parentId: null });
+  });
+
+  it('opening a timeline photo filed in a folder browses to that folder', () => {
+    const cmp = create();
+    cmp.openEventPhoto({ id: 't1', photo: { url: 'in-ys', thumbnailUrl: 'in-ys' } } as never);
+    expect(cmp.activeFolderId()).toBe('ys');
+    expect(cmp.lightboxOpen()).toBe(true);
+    expect(cmp.currentLightboxPhoto()?.url).toBe('in-ys');
   });
 });
