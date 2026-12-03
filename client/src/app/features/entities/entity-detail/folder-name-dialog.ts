@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -18,7 +18,8 @@ export interface FolderNameDialogData {
   imports: [ReactiveFormsModule, MatButtonModule, MatDialogModule, MatFormFieldModule, MatInputModule],
   template: `
     <h2 mat-dialog-title>{{ data.title }}</h2>
-    <form (ngSubmit)="save()">
+    <!-- [formGroup] is what makes Angular own the submit; a bare <form> would post and reload the page. -->
+    <form [formGroup]="form" (ngSubmit)="save()">
       <mat-dialog-content>
         <mat-form-field appearance="outline" class="folder-name-field">
           <mat-label>Folder name</mat-label>
@@ -41,6 +42,8 @@ export class FolderNameDialogComponent {
     nonNullable: true,
     validators: [Validators.required, Validators.pattern(/\S/)],
   });
+
+  readonly form = new FormGroup({ name: this.name });
 
   save(): void {
     const value = this.name.value.trim();
