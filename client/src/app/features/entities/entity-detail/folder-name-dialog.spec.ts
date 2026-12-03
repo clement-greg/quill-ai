@@ -11,8 +11,9 @@ describe('FolderNameDialogComponent', () => {
         { provide: MatDialogRef, useValue: { close } },
       ],
     });
-    const cmp = TestBed.createComponent(FolderNameDialogComponent).componentInstance;
-    return { cmp, close };
+    const fixture = TestBed.createComponent(FolderNameDialogComponent);
+    fixture.detectChanges();
+    return { cmp: fixture.componentInstance, close, fixture };
   }
 
   it('closes with the trimmed name', () => {
@@ -29,5 +30,15 @@ describe('FolderNameDialogComponent', () => {
     expect(cmp.name.invalid).toBe(true);
     cmp.save();
     expect(close).not.toHaveBeenCalled();
+  });
+
+  it('submitting the form saves without letting the browser post and reload', () => {
+    const { cmp, close, fixture } = create();
+    cmp.name.setValue('Originals');
+    const form = (fixture.nativeElement as HTMLElement).querySelector('form')!;
+    const submit = new Event('submit', { cancelable: true });
+    form.dispatchEvent(submit);
+    expect(submit.defaultPrevented).toBe(true);
+    expect(close).toHaveBeenCalledWith('Originals');
   });
 });
