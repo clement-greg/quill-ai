@@ -355,6 +355,10 @@
   // its "Save / Copy / Share" image callout and a text selection over it.
   -webkit-touch-callout: none;
   user-select: none;
+  // `all: unset` wipes the UA rule that backs draggable="true", so the tile
+  // itself can't start a drag. Image tiles got away with it (an <img> drags on
+  // its own and the event bubbles up); video tiles could not be dragged at all.
+  -webkit-user-drag: element;
 
   &:focus-visible {
     outline: 2px solid var(--mat-sys-primary, #6750a4);
