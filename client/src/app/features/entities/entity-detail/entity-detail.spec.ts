@@ -460,6 +460,54 @@ describe('EntityDetailComponent photo folders', () => {
     expect(updatePhotoFolder).toHaveBeenCalledWith('e1', 'ys', { parentId: null });
   });
 
+  describe('empty folders', () => {
+    const withEmpty = (): Entity => ({
+      ...entity(),
+      photoFolders: [...entity().photoFolders!, { id: 'old', name: 'Old' }, { id: 'pool', name: 'Pool' }],
+    });
+
+    it('hides empty folders until Show all is on, and says how many', () => {
+      const cmp = create();
+      cmp.entity.set(withEmpty());
+      expect(cmp.shownFolders().map(f => f.id)).toEqual(['trips']);
+      expect(cmp.hiddenFolderCount()).toBe(2);
+      expect(cmp.showAllLabel()).toBe('Show 2 empty folders');
+
+      cmp.showAllPhotos.set(true);
+      expect(cmp.shownFolders().map(f => f.id)).toEqual(['old', 'pool', 'trips']);
+    });
+
+    it('keeps a folder that only holds photos in a subfolder', () => {
+      const cmp = create();
+      cmp.entity.set({ ...withEmpty(), photos: [{ url: 'in-ys', thumbnailUrl: 'in-ys', folderId: 'ys' }] });
+      expect(cmp.shownFolders().map(f => f.id)).toEqual(['trips']);
+    });
+
+    it('names both photos and folders when there are more photos than the preview', () => {
+      const cmp = create();
+      const photos = Array.from({ length: 7 }, (_, i) => ({ url: `p${i}`, thumbnailUrl: `p${i}` }));
+      cmp.entity.set({ ...withEmpty(), photos });
+      expect(cmp.showAllLabel()).toBe('Show all 7 photos and 3 empty folders');
+      cmp.entity.set({ ...entity(), photos: [...photos, { url: 'x', thumbnailUrl: 'x', folderId: 'trips' }] });
+      expect(cmp.showAllLabel()).toBe('Show all 7 photos');
+    });
+
+    it('shows a folder that was just created even though it is empty', () => {
+      const created: Entity = { ...withEmpty(), photoFolders: [...withEmpty().photoFolders!, { id: 'new', name: 'New' }] };
+      const createPhotoFolder = vi.fn(() => of(created));
+      TestBed.overrideProvider(EntityService, {
+        useValue: stubService<EntityService>({ movePhotosToFolder, updatePhotoFolder, addPhoto, createPhotoFolder }),
+      });
+      TestBed.overrideProvider(MatDialog, { useValue: { open: () => ({ afterClosed: () => of('New') }) } });
+      const cmp = create();
+      cmp.entity.set(withEmpty());
+      cmp.createFolder();
+      expect(createPhotoFolder).toHaveBeenCalledWith('e1', 'New', null);
+      expect(cmp.shownFolders().map(f => f.id)).toEqual(['new', 'trips']);
+      expect(cmp.hiddenFolderCount()).toBe(2);
+    });
+  });
+
   it('opening a timeline photo filed in a folder browses to that folder', () => {
     const cmp = create();
     cmp.openEventPhoto({ id: 't1', photo: { url: 'in-ys', thumbnailUrl: 'in-ys' } } as never);

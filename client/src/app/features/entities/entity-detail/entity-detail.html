@@ -210,9 +210,11 @@
           }
           @if (libraryPhotos().length === 0 && photoFolders().length === 0 && !photoGenerating()) {
             <p class="empty-hint">No photos added yet. Add photos or videos, or drag &amp; drop here.</p>
-          } @else if (visiblePhotos().length === 0 && visibleFolders().length === 0 && !photoGenerating()) {
+          } @else if (visiblePhotos().length === 0 && shownFolders().length === 0 && !photoGenerating()) {
             <p class="empty-hint">
-              @if (activeFolderId() !== null) {
+              @if (hiddenFolderCount() > 0) {
+                No photos here yet — only empty folders.
+              } @else if (activeFolderId() !== null) {
                 This folder is empty. Drag photos onto it, or add photos while it's open.
               } @else {
                 No photos at the top level — they're all in folders.
@@ -220,7 +222,7 @@
             </p>
           } @else {
             <div class="photo-grid">
-              @for (folder of visibleFolders(); track folder.id) {
+              @for (folder of shownFolders(); track folder.id) {
                 <div class="folder-card"
                      [class.folder-card--drop]="folderDropTarget() === folder.id"
                      draggable="true"
@@ -344,18 +346,18 @@
                 }
               }
             </mat-menu>
-            @if (visiblePhotos().length > PHOTO_PREVIEW_LIMIT) {
-              @if (showAllPhotos()) {
-                <button mat-button class="photos-toggle" (click)="showAllPhotos.set(false)">
-                  <mat-icon>expand_less</mat-icon>
-                  Show fewer
-                </button>
-              } @else {
-                <button mat-button class="photos-toggle" (click)="showAllPhotos.set(true)">
-                  <mat-icon>expand_more</mat-icon>
-                  Show all {{ visiblePhotos().length }} photos
-                </button>
-              }
+          }
+          @if (visiblePhotos().length > PHOTO_PREVIEW_LIMIT || hiddenFolderCount() > 0) {
+            @if (showAllPhotos()) {
+              <button mat-button class="photos-toggle" (click)="showAllPhotos.set(false)">
+                <mat-icon>expand_less</mat-icon>
+                Show fewer
+              </button>
+            } @else {
+              <button mat-button class="photos-toggle" (click)="showAllPhotos.set(true)">
+                <mat-icon>expand_more</mat-icon>
+                {{ showAllLabel() }}
+              </button>
             }
           }
         </div>
