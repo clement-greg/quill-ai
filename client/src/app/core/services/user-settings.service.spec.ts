@@ -220,6 +220,43 @@ describe('UserSettingsService', () => {
     });
   });
 
+  // ── Daily word goal ────────────────────────────────────────────────────────
+
+  describe('daily word goal', () => {
+    it('defaults to 0 (no goal)', () => {
+      expect(service.dailyWordGoal()).toBe(0);
+    });
+
+    it('setDailyWordGoal saves a valid goal', () => {
+      service.setDailyWordGoal(750);
+      const req = http.expectOne('/api/user-settings');
+      expect(req.request.body.dailyWordGoal).toBe(750);
+      req.flush({});
+      expect(service.dailyWordGoal()).toBe(750);
+    });
+
+    it('setDailyWordGoal ignores negative, fractional, too-large and unchanged values', () => {
+      service.setDailyWordGoal(-5);
+      service.setDailyWordGoal(10.5);
+      service.setDailyWordGoal(100_001);
+      service.setDailyWordGoal(0);
+      http.expectNone('/api/user-settings');
+      expect(service.dailyWordGoal()).toBe(0);
+    });
+
+    it('loadFromServer restores a saved goal and rejects a bogus one', async () => {
+      const first = service.loadFromServer();
+      http.expectOne('/api/user-settings').flush({ dailyWordGoal: 1200 });
+      await first;
+      expect(service.dailyWordGoal()).toBe(1200);
+
+      const second = service.loadFromServer();
+      http.expectOne('/api/user-settings').flush({ dailyWordGoal: 'lots' });
+      await second;
+      expect(service.dailyWordGoal()).toBe(0);
+    });
+  });
+
   // ── AI models ──────────────────────────────────────────────────────────────
 
   describe('AI models', () => {

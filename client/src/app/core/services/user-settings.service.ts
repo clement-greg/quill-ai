@@ -48,7 +48,11 @@ export interface UserSettingsData {
   raceOptions?: string[];
   orientationOptions?: string[];
   thoughtsPageSize?: number;
+  dailyWordGoal?: number;
 }
+
+/** Largest daily word goal the server accepts. */
+export const MAX_DAILY_WORD_GOAL = 100_000;
 
 @Injectable({ providedIn: 'root' })
 export class UserSettingsService {
@@ -79,6 +83,7 @@ export class UserSettingsService {
   private _raceOptions = signal<string[]>(DEFAULT_RACE_OPTIONS);
   private _orientationOptions = signal<string[]>(DEFAULT_ORIENTATION_OPTIONS);
   private _thoughtsPageSize = signal<number>(DEFAULT_THOUGHT_PAGE_SIZE);
+  private _dailyWordGoal = signal<number>(0);
   private _showHiddenPhotos = signal<boolean>(false);
   private _hideDesktopToolbar = signal<boolean>(localStorage.getItem(HIDE_DESKTOP_TOOLBAR_KEY) === 'true');
   private _settingsLoaded = signal(false);
@@ -108,6 +113,8 @@ export class UserSettingsService {
   readonly raceOptions = this._raceOptions.asReadonly();
   readonly orientationOptions = this._orientationOptions.asReadonly();
   readonly thoughtsPageSize = this._thoughtsPageSize.asReadonly();
+  /** Net words a day the author aims to write; 0 means no goal set. */
+  readonly dailyWordGoal = this._dailyWordGoal.asReadonly();
   readonly showHiddenPhotos = this._showHiddenPhotos.asReadonly();
   readonly settingsLoaded = this._settingsLoaded.asReadonly();
   /** True inside the Electron desktop app, whose native menus duplicate the top bar. */
@@ -143,6 +150,7 @@ export class UserSettingsService {
           ? settings.thoughtsPageSize!
           : DEFAULT_THOUGHT_PAGE_SIZE,
       );
+      this._dailyWordGoal.set(isValidDailyWordGoal(settings.dailyWordGoal) ? settings.dailyWordGoal : 0);
     } catch {
       // Server unavailable — signals keep their default values
     }
@@ -170,8 +178,16 @@ export class UserSettingsService {
         raceOptions: this._raceOptions(),
         orientationOptions: this._orientationOptions(),
         thoughtsPageSize: this._thoughtsPageSize(),
+        dailyWordGoal: this._dailyWordGoal(),
       })
     ).catch(() => {});
+  }
+
+  /** Sets the daily word goal (0 clears it). Ignores values the server would reject. */
+  setDailyWordGoal(value: number): void {
+    if (!isValidDailyWordGoal(value) || value === this._dailyWordGoal()) return;
+    this._dailyWordGoal.set(value);
+    this.saveToServer();
   }
 
   private saveItems(items: GhostCompleteItem[]): void {
@@ -334,3 +350,6 @@ export class UserSettingsService {
   }
 }
 
+function isValidDailyWordGoal(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_DAILY_WORD_GOAL;
+}
