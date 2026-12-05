@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   blankClickTarget, computePageBreaks, nearestChapterAt, estimatePageCount, indexAt, LineBox, pageContentBottom, pageContentTop,
   pageOffsets, sectionHeight, CONTENT_HEIGHT, PAGE_GAP, PAGE_HEIGHT, PAGE_MARGIN, PAGE_STRIDE, PAGE_WIDTH,
-  THUMBS_PANEL_WIDTH, chaptersInRange, pageAtY, scrollIntoViewTop, thumbsFit,
+  THUMBS_PANEL_WIDTH, caretOnEdgeLine, chaptersInRange, pageAtY, scrollIntoViewTop, thumbsFit,
 } from './book-layout';
 
 const LH = 28;
@@ -241,5 +241,25 @@ describe('scrollIntoViewTop', () => {
   });
   it('never goes negative', () => {
     expect(scrollIntoViewTop(50, 500, 2, 100)).toBe(0);
+  });
+});
+
+describe('caretOnEdgeLine', () => {
+  const last = { top: 200, bottom: 228 };
+  const first = { top: 72, bottom: 100 };
+  it('is true on the last line going down', () => {
+    expect(caretOnEdgeLine({ top: 201, bottom: 225 }, last, 'down')).toBe(true);
+  });
+  it('is false on an earlier line going down', () => {
+    expect(caretOnEdgeLine({ top: 172, bottom: 197 }, last, 'down')).toBe(false);
+  });
+  it('is true on the first line going up', () => {
+    expect(caretOnEdgeLine({ top: 74, bottom: 98 }, first, 'up')).toBe(true);
+  });
+  it('is false on a later line going up', () => {
+    expect(caretOnEdgeLine({ top: 102, bottom: 126 }, first, 'up')).toBe(false);
+  });
+  it('tolerates a caret taller than the line box', () => {
+    expect(caretOnEdgeLine({ top: 196, bottom: 232 }, last, 'down')).toBe(true);
   });
 });

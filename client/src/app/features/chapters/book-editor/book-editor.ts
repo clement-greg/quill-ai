@@ -7,7 +7,7 @@ import { RichTextEditorComponent, SuggestedEntityCard } from '@app/shared/rich-t
 import { Entity } from '@shared/models/entity.model';
 import { UserSettingsService } from '@app/core/services/user-settings.service';
 import {
-  PAGE_GAP, PAGE_HEIGHT, PAGE_STRIDE, PAGE_WIDTH, THUMB_SCALE, blankClickTarget, chaptersInRange, estimatePageCount, indexAt,
+  PAGE_GAP, PAGE_HEIGHT, PAGE_STRIDE, PAGE_WIDTH, THUMB_SCALE, blankClickTarget, caretOnEdgeLine, chaptersInRange, estimatePageCount, indexAt,
   nearestChapterAt, pageAtY, pageOffsets, scrollIntoViewTop, sectionHeight, thumbsFit,
 } from './book-layout';
 import { measureChapterPages, paginateChapter, removePageSpacers } from './book-paginator';
@@ -239,7 +239,7 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
   private composing = false;
   private lastEmittedActive: string | null = null;
   private activeTimer: ReturnType<typeof setTimeout> | null = null;
-  private pendingFocus: { id: string; target: 'title' | 'body' } | null = null;
+  private pendingFocus: { id: string; target: FocusTarget } | null = null;
   private resizeObserver?: ResizeObserver;
   private destroyed = false;
 
@@ -443,6 +443,12 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
     if (event.key === 'Enter' || event.key === 'ArrowDown') {
       event.preventDefault();
       this.focusBodyStart(id);
+    } else if (event.key === 'ArrowUp' && !hasModifier(event)) {
+      // Up from a title goes to the end of the previous chapter's text.
+      const prev = this.chapters()[this.indexOf(id) - 1];
+      if (!prev) return;
+      event.preventDefault();
+      this.moveFocusTo(prev.id, 'body-end');
     }
   }
 
@@ -526,6 +532,25 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
         event.stopPropagation();
         return;
       }
+    }
+
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !hasModifier(event)) {
+      const dir = event.key === 'ArrowDown' ? 'down' : 'up';
+      if (this.editorFor(id)?.hasArrowKeyPopup() || !this.caretOnEdgeLine(editorEl, dir)) return;
+      if (dir === 'down') {
+        // Down off the last line continues into the next chapter's title.
+        const next = this.chapters()[this.indexOf(id) + 1];
+        if (!next) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.moveFocusTo(next.id, 'title-end');
+      } else {
+        // Up off the first line goes to this chapter's own title.
+        event.preventDefault();
+        event.stopPropagation();
+        this.focusTitle(id, false);
+      }
+      return;
     }
 
     if (event.key === 'Backspace' && this.caretAtChapterStart(editorEl)) {
@@ -1212,6 +1237,69 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
     return !before.cloneContents().querySelector?.('img');
   }
 
+  /** Whether a collapsed caret is on the editor's last ('down') or first
+   *  ('up') visual line, so the arrow key should leave the chapter. */
+  private caretOnEdgeLine(editorEl: HTMLElement, dir: 'up' | 'down'): boolean {
+    const sel = window.getSelection();
+    if (!sel || !sel.isCollapsed || sel.rangeCount === 0) return false;
+    const caret = sel.getRangeAt(0);
+    if (!editorEl.contains(caret.startContainer)) return false;
+    // Nothing but whitespace beyond the caret: it's at the edge.
+    const rest = document.createRange();
+    if (dir === 'down') {
+      rest.setStart(caret.startContainer, caret.startOffset);
+      rest.setEnd(editorEl, editorEl.childNodes.length);
+    } else {
+      rest.setStart(editorEl, 0);
+      rest.setEnd(caret.startContainer, caret.startOffset);
+    }
+    if (!rest.toString().trim() && !rest.cloneContents().querySelector?.('img')) return true;
+    // Otherwise compare the caret's line with the edge text's line.
+    const caretRect = caret.getClientRects()[0] ?? caret.getBoundingClientRect();
+    if (!caretRect || caretRect.height === 0) return false;
+    const edge = edgeCharRect(editorEl, dir);
+    return edge ? caretOnEdgeLine(caretRect, edge, dir) : true;
+  }
+
+  /** Focuses a chapter's title or body edge, mounting/scrolling to it first
+   *  if it's off-screen (chapters are virtualized). */
+  private moveFocusTo(id: string, target: 'title-end' | 'body-end'): void {
+    const i = this.indexOf(id);
+    if (i < 0) return;
+    if (!this.editorFor(id)) {
+      const scroller = this.scroller().nativeElement;
+      const top = target === 'title-end'
+        ? this.tops()[i]! - 16
+        : this.tops()[i]! + this.heights()[i]! - scroller.clientHeight + 16;
+      scroller.scrollTop = Math.max(0, top);
+    }
+    this.pendingFocus = { id, target };
+    this.tryPendingFocus();
+  }
+
+  private focusTitle(id: string, selectAll: boolean): void {
+    const input = this.host.nativeElement.querySelector<HTMLInputElement>(
+      `section[data-chapter-id="${id}"] .chapter-title`);
+    if (!input) return;
+    input.focus();
+    if (selectAll) input.select();
+    else input.setSelectionRange(input.value.length, input.value.length);
+  }
+
+  private focusBodyEnd(id: string): void {
+    const el = this.editorFor(id)?.getEditorElement();
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    const last = lastTextNode(el)?.parentElement ?? el.lastElementChild;
+    last?.scrollIntoView({ block: 'nearest' });
+  }
+
   private focusBodyStart(id: string): void {
     const el = this.editorFor(id)?.getEditorElement();
     if (!el) return;
@@ -1231,14 +1319,10 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
     if (!editor) return;
     this.pendingFocus = null;
     setTimeout(() => {
-      if (pending.target === 'title') {
-        const input = this.host.nativeElement.querySelector<HTMLInputElement>(
-          `section[data-chapter-id="${pending.id}"] .chapter-title`);
-        input?.focus();
-        input?.select();
-      } else {
-        this.focusBodyStart(pending.id);
-      }
+      if (pending.target === 'title') this.focusTitle(pending.id, true);
+      else if (pending.target === 'title-end') this.focusTitle(pending.id, false);
+      else if (pending.target === 'body-end') this.focusBodyEnd(pending.id);
+      else this.focusBodyStart(pending.id);
       this.emitActive(pending.id, true);
     });
   }
@@ -1319,4 +1403,39 @@ function requestIdle(cb: IdleCb): number {
 function cancelIdle(handle: number): void {
   if (typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(handle);
   else clearTimeout(handle);
+}
+
+type FocusTarget = 'title' | 'body' | 'title-end' | 'body-end';
+
+function hasModifier(event: KeyboardEvent): boolean {
+  return event.shiftKey || event.altKey || event.ctrlKey || event.metaKey;
+}
+
+/** Last (or first) text node with visible characters inside `root`. */
+function edgeTextNode(root: Node, dir: 'up' | 'down'): Text | null {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: n => (n.textContent ?? '').trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+  });
+  if (dir === 'up') return walker.nextNode() as Text | null;
+  let last: Text | null = null;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) last = n as Text;
+  return last;
+}
+
+function lastTextNode(root: Node): Text | null {
+  return edgeTextNode(root, 'down');
+}
+
+/** Box of the last (or first) visible character in `root`: the editor's
+ *  last (or first) visual line. */
+function edgeCharRect(root: Node, dir: 'up' | 'down'): DOMRect | null {
+  const node = edgeTextNode(root, dir);
+  if (!node) return null;
+  const text = node.textContent ?? '';
+  const idx = dir === 'down' ? text.trimEnd().length - 1 : text.length - text.trimStart().length;
+  const range = document.createRange();
+  range.setStart(node, idx);
+  range.setEnd(node, idx + 1);
+  const rects = range.getClientRects();
+  return rects[dir === 'down' ? rects.length - 1 : 0] ?? null;
 }
