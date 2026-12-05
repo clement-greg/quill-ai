@@ -231,3 +231,15 @@ export function scrollIntoViewTop(scrollTop: number, viewHeight: number, top: nu
   if (top + height + pad > scrollTop + viewHeight) return Math.max(0, top + height + pad - viewHeight);
   return scrollTop;
 }
+
+/** Whether a caret box sits on the same visual line as `line` (or past it in
+ *  the `dir` direction). Used to decide when an arrow key should leave a
+ *  chapter: 'down' compares against the last line, 'up' against the first. */
+export function caretOnEdgeLine(
+  caret: { top: number; bottom: number },
+  line: { top: number; bottom: number },
+  dir: 'up' | 'down',
+): boolean {
+  const mid = (caret.top + caret.bottom) / 2;
+  return dir === 'down' ? mid >= line.top : mid <= line.bottom;
+}

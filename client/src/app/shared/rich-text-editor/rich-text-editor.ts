@@ -738,6 +738,11 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     return this.editorRef?.nativeElement ?? null;
   }
 
+  /** True while a popup (autocomplete, Ctrl+. menu) owns the arrow keys. */
+  hasArrowKeyPopup(): boolean {
+    return this.autocompleteItems().length > 0 || this.ctxMenuVisible();
+  }
+
   // ── Quill Editor review (AI editorial pass) ───────────────────────────────
 
   private reviewHighlightEl: HTMLElement | null = null;
