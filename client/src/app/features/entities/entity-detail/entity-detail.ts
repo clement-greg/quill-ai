@@ -266,6 +266,31 @@ export class EntityDetailComponent implements OnDestroy {
   readonly folderBreadcrumb = computed(() => folderPath(this.photoFolders(), this.activeFolderId()));
   readonly visibleFolders = computed(() => childFolders(this.photoFolders(), this.activeFolderId()));
   readonly folderCounts = computed(() => folderPhotoCounts(this.photoFolders(), this.libraryPhotos()));
+  /** Folders created on this visit — shown even while empty, so a new folder doesn't vanish. */
+  private newFolderIds = signal<ReadonlySet<string>>(new Set());
+  /** Folders at this level with no photos (anywhere inside) that weren't just created. */
+  private readonly idleFolderIds = computed(() => {
+    const counts = this.folderCounts();
+    const fresh = this.newFolderIds();
+    return new Set(this.visibleFolders().filter(f => !(counts.get(f.id) ?? 0) && !fresh.has(f.id)).map(f => f.id));
+  });
+  /** How many empty folders "Show all" reveals at this level. */
+  readonly hiddenFolderCount = computed(() => this.idleFolderIds().size);
+  /**
+   * The folder tiles on show: empty folders are left out unless they were just
+   * created or "Show all" is on, so a pile of unused folders doesn't bury the photos.
+   */
+  readonly showAllLabel = computed(() => {
+    const photos = this.visiblePhotos().length;
+    const folders = this.hiddenFolderCount();
+    const folderText = `${folders} empty folder${folders === 1 ? '' : 's'}`;
+    if (photos <= this.PHOTO_PREVIEW_LIMIT) return `Show ${folderText}`;
+    return folders ? `Show all ${photos} photos and ${folderText}` : `Show all ${photos} photos`;
+  });
+  readonly shownFolders = computed(() => {
+    const idle = this.idleFolderIds();
+    return this.showAllPhotos() ? this.visibleFolders() : this.visibleFolders().filter(f => !idle.has(f.id));
+  });
   /** Every folder, indented, for the "Move to folder" menu. */
   readonly folderOptions = computed(() => flattenFolders(this.photoFolders()));
   /** The folder of the photo whose menu is open — that entry is left out of "Move to folder". */
@@ -760,8 +785,13 @@ export class EntityDetailComponent implements OnDestroy {
       .afterClosed()
       .subscribe(name => {
         if (!name) return;
+        const before = new Set(this.photoFolders().map(f => f.id));
         this.entityService.createPhotoFolder(entityId, name, parentId).subscribe({
-          next: updated => this.entity.set(updated),
+          next: updated => {
+            const added = (updated.photoFolders ?? []).filter(f => !before.has(f.id)).map(f => f.id);
+            if (added.length) this.newFolderIds.update(ids => new Set([...ids, ...added]));
+            this.entity.set(updated);
+          },
           error: (err: HttpErrorResponse) => this.reportFolderError(err, 'Could not create folder'),
         });
       });
