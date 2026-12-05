@@ -1,5 +1,5 @@
 import {
-  addDays, booksInRange, BookStats, chaptersInRange, ChapterStats, DailyStats, daysInclusive,
+  addDays, booksInRange, friendlyDate, fullDate, BookStats, chaptersInRange, ChapterStats, DailyStats, daysInclusive,
   goalProgress, hourLabel, hourRangeLabel, hourTotals, inRange, pace, pctChange, peakIndex,
   previousRange, rewriteRatio, totals, weekdayTotals,
 } from './writing-stats-calc';
@@ -161,6 +161,37 @@ describe('writing-stats-calc', () => {
 
     it('counts days only through today', () => {
       expect(goalProgress(daily, 1000, '2026-12-01', '2026-12-31', '2026-12-04')!.days).toBe(4);
+    });
+  });
+
+  describe('friendlyDate', () => {
+    const today = '2026-12-04';
+
+    it('uses relative words within the last week', () => {
+      expect(friendlyDate('2026-12-04', today, 'en-US')).toBe('Today');
+      expect(friendlyDate('2026-12-03', today, 'en-US')).toBe('Yesterday');
+      expect(friendlyDate('2026-12-01', today, 'en-US')).toBe('3 days ago');
+      expect(friendlyDate('2026-11-28', today, 'en-US')).toBe('6 days ago');
+    });
+
+    it('switches to a short date from a week ago, across month boundaries', () => {
+      expect(friendlyDate('2026-11-27', today, 'en-US')).toBe('Nov 27');
+      expect(friendlyDate('2026-07-10', today, 'en-US')).toBe('Jul 10');
+    });
+
+    it('adds the year for an earlier year', () => {
+      expect(friendlyDate('2025-12-30', today, 'en-US')).toBe('Dec 30, 2025');
+      expect(friendlyDate('2026-12-31', '2027-01-01', 'en-US')).toBe('Yesterday');
+    });
+
+    it('shows a short date for a future day and a dash for no date', () => {
+      expect(friendlyDate('2026-12-05', today, 'en-US')).toBe('Dec 5');
+      expect(friendlyDate('', today, 'en-US')).toBe('—');
+    });
+
+    it('fullDate spells the date out for tooltips', () => {
+      expect(fullDate('2026-11-12', 'en-US')).toBe('Thursday, November 12, 2026');
+      expect(fullDate('')).toBe('');
     });
   });
 });
