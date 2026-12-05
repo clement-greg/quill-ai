@@ -954,7 +954,7 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     .chapter-table-head,
     .chapter-row {
       display: grid;
-      grid-template-columns: 44px 1fr 80px 80px 80px 90px;
+      grid-template-columns: 44px 1fr 80px 80px 80px 112px;
       gap: 8px;
       align-items: center;
       padding: 8px 4px;
@@ -1029,7 +1029,8 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       padding-bottom: 6px;
       margin-bottom: 2px;
 
-      span:not(:first-child) { text-align: right; }
+      span:nth-child(n+3) { text-align: right; }
+      span { white-space: nowrap; }
     }
 
     .ch-thumb {
