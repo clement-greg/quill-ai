@@ -258,7 +258,10 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
       })
       // Drop chapters with no activity in this window
       .filter(ch => ch.wordsAdded > 0 || ch.wordsDeleted > 0)
-      .sort((a, b) => (b.wordsAdded + b.wordsDeleted) - (a.wordsAdded + a.wordsDeleted));
+      // Most recently edited first; ties broken by the most activity
+      .sort((a, b) =>
+        b.lastSaved.localeCompare(a.lastSaved) ||
+        (b.wordsAdded + b.wordsDeleted) - (a.wordsAdded + a.wordsDeleted));
 
     res.json({
       daily,

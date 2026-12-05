@@ -85,4 +85,20 @@ describe('GET /api/user-stats/writing', () => {
     expect(res.body.summary.totalAdded).toBe(10);
     expect(res.body.summary.totalDeleted).toBe(0);
   });
+  it('lists chapters most recently edited first, not by most activity', async () => {
+    fake.container('chapters').seed(
+      { id: 'ch-big', title: 'Big', createdAt: daysAgo(20), owner: USER_A },
+      { id: 'ch-recent', title: 'Recent', createdAt: daysAgo(20), owner: USER_A },
+      { id: 'ch-mid', title: 'Mid', createdAt: daysAgo(20), owner: USER_A },
+    );
+    fake.container('chapter-versions').seed(
+      version('ch-big', daysAgo(10), words(5000)),
+      version('ch-recent', daysAgo(1), words(10)),
+      version('ch-mid', daysAgo(5), words(200)),
+    );
+
+    const res = await getStats();
+    expect(res.body.byChapter.map((c: { chapterId: string }) => c.chapterId))
+      .toEqual(['ch-recent', 'ch-mid', 'ch-big']);
+  });
 });
