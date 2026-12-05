@@ -14,7 +14,7 @@ import { UserSettingsService, MAX_DAILY_WORD_GOAL } from '@app/core/services/use
 import {
   BookStats, ChapterDayStat, ChapterStats, DailyStats,
   booksInRange, chaptersInRange, goalProgress, hourLabel, hourRangeLabel, hourTotals,
-  inRange, pace, pctChange, peakIndex, previousRange, rewriteRatio, totals, weekdayTotals,
+  inRange, pace, friendlyDate, fullDate, pctChange, peakIndex, previousRange, rewriteRatio, totals, weekdayTotals,
 } from './writing-stats-calc';
 import {
   Chart,
@@ -476,7 +476,7 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
                           [class.negative]="ch.netWords < 0">
                       {{ fmtCount(ch.netWords, ch.netWords >= 0 ? '+' : '') }}
                     </span>
-                    <span class="ch-date" role="cell">{{ ch.lastSaved }}</span>
+                    <span class="ch-date" role="cell"><time [attr.datetime]="ch.lastSaved" [title]="fullDate(ch.lastSaved)">{{ friendlyDate(ch.lastSaved) }}</time></span>
                   </div>
                 </div>
               }
@@ -1764,6 +1764,14 @@ export class WritingStatsComponent implements OnInit, AfterViewInit, OnDestroy {
   deltaClass(pct: number | null): string {
     if (pct === null || pct === 0) return 'stat-delta';
     return pct > 0 ? 'stat-delta up' : 'stat-delta down';
+  }
+
+  friendlyDate(ds: string): string {
+    return friendlyDate(ds, this.todayStr);
+  }
+
+  fullDate(ds: string): string {
+    return fullDate(ds);
   }
 
   hourLabelFor(h: number): string {

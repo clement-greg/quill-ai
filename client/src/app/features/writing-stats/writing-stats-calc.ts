@@ -261,3 +261,29 @@ export function goalProgress(
     days,
   };
 }
+
+// ── Friendly dates ───────────────────────────────────────────────────────────
+
+/**
+ * "Today", "Yesterday" or "3 days ago" within the last week; otherwise a short
+ * date ("Nov 12"), with the year only when it isn't the current one.
+ */
+export function friendlyDate(ds: string, today: string, locale?: string): string {
+  if (!ds) return '—';
+  const ago = daysInclusive(ds, today) - 1;
+  if (ago === 0) return 'Today';
+  if (ago === 1) return 'Yesterday';
+  if (ago > 1 && ago < 7) return `${ago} days ago`;
+  const sameYear = ds.slice(0, 4) === today.slice(0, 4);
+  return parseDate(ds).toLocaleDateString(locale, {
+    month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }),
+  });
+}
+
+/** The full date, for a tooltip: "Thursday, November 12, 2026". */
+export function fullDate(ds: string, locale?: string): string {
+  if (!ds) return '';
+  return parseDate(ds).toLocaleDateString(locale, {
+    weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+  });
+}
