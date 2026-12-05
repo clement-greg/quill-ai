@@ -3,6 +3,7 @@ import {
   blankClickTarget, computePageBreaks, nearestChapterAt, estimatePageCount, indexAt, LineBox, pageContentBottom, pageContentTop,
   pageOffsets, sectionHeight, CONTENT_HEIGHT, PAGE_GAP, PAGE_HEIGHT, PAGE_MARGIN, PAGE_STRIDE, PAGE_WIDTH,
   THUMBS_PANEL_WIDTH, caretOnEdgeLine, chaptersInRange, pageAtY, scrollIntoViewTop, thumbsFit,
+  currentReadingY,
 } from './book-layout';
 
 const LH = 28;
@@ -261,5 +262,21 @@ describe('caretOnEdgeLine', () => {
   });
   it('tolerates a caret taller than the line box', () => {
     expect(caretOnEdgeLine({ top: 196, bottom: 232 }, last, 'down')).toBe(true);
+  });
+});
+
+describe('currentReadingY', () => {
+  it('uses the caret while it is inside the viewport', () => {
+    expect(currentReadingY(1000, 900, 1700)).toBe(1700);
+    expect(currentReadingY(1000, 900, 1000)).toBe(1000);
+  });
+
+  it('falls back to the reading line a third of the way down', () => {
+    expect(currentReadingY(1000, 900, null)).toBe(1300);
+  });
+
+  it('ignores a caret scrolled above or below the viewport', () => {
+    expect(currentReadingY(1000, 900, 999)).toBe(1300);
+    expect(currentReadingY(1000, 900, 1900)).toBe(1300);
   });
 });

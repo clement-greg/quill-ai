@@ -243,3 +243,11 @@ export function caretOnEdgeLine(
   const mid = (caret.top + caret.bottom) / 2;
   return dir === 'down' ? mid >= line.top : mid <= line.bottom;
 }
+
+/** Content offset that decides the "current" page: the caret while it is on
+ *  screen (so the indicator follows the author's typing), otherwise the
+ *  reading line a third of the way down the viewport. */
+export function currentReadingY(viewTop: number, clientHeight: number, caretY: number | null): number {
+  if (caretY !== null && caretY >= viewTop && caretY < viewTop + clientHeight) return caretY;
+  return viewTop + clientHeight / 3;
+}

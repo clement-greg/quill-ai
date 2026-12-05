@@ -7,7 +7,7 @@ import { RichTextEditorComponent, SuggestedEntityCard } from '@app/shared/rich-t
 import { Entity } from '@shared/models/entity.model';
 import { UserSettingsService } from '@app/core/services/user-settings.service';
 import {
-  PAGE_GAP, PAGE_HEIGHT, PAGE_STRIDE, PAGE_WIDTH, THUMB_SCALE, blankClickTarget, caretOnEdgeLine, chaptersInRange, estimatePageCount, indexAt,
+  PAGE_GAP, PAGE_HEIGHT, PAGE_STRIDE, PAGE_WIDTH, THUMB_SCALE, blankClickTarget, caretOnEdgeLine, chaptersInRange, currentReadingY, estimatePageCount, indexAt,
   nearestChapterAt, pageAtY, pageOffsets, scrollIntoViewTop, sectionHeight, thumbsFit,
 } from './book-layout';
 import { measureChapterPages, paginateChapter, removePageSpacers } from './book-paginator';
@@ -193,6 +193,9 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
   // ── Minimap ───────────────────────────────────────────────────────────────
   readonly minimapPopup = signal<(BookPagePosition & { y: number }) | null>(null);
   readonly viewport = signal({ top: 0, height: 0, clientHeight: 0 });
+  /** Caret's vertical centre in column coordinates, or null when the caret
+   *  isn't in this editor. Drives the page indicator and current thumbnail. */
+  readonly caretY = signal<number | null>(null);
   private minimapDragging = false;
   readonly minimapScale = computed(() => {
     const h = this.viewport().clientHeight;
@@ -219,7 +222,7 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
   /** Top of the page under the reading line (column coordinates). */
   readonly currentPageTop = computed(() => {
     const v = this.viewport();
-    const hit = pageAtY(this.tops(), this.pageCounts(), v.top + v.clientHeight / 3);
+    const hit = pageAtY(this.tops(), this.pageCounts(), currentReadingY(v.top, v.clientHeight, this.caretY()));
     return hit ? this.tops()[hit.chapter]! + hit.page * PAGE_STRIDE : 0;
   });
   /** Pointer is over the panel: don't auto-scroll it out from under the author. */
@@ -623,7 +626,7 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
 
   readonly currentPosition = computed(() => {
     const v = this.viewport();
-    return this.positionAt(v.top + v.clientHeight / 3);
+    return this.positionAt(currentReadingY(v.top, v.clientHeight, this.caretY()));
   });
 
   /** Word count of the chapter under the reading line: live from its editor
@@ -828,6 +831,26 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
   private updateViewport(): void {
     const s = this.scroller().nativeElement;
     this.viewport.set({ top: s.scrollTop, height: s.clientHeight, clientHeight: s.clientHeight });
+    // Re-pagination moves text (and the caret) without a selectionchange.
+    this.updateCaretY();
+  }
+
+  private updateCaretY(): void {
+    const sel = window.getSelection();
+    const node = sel?.focusNode;
+    if (!sel || !node || sel.rangeCount === 0 || !this.host.nativeElement.contains(node)) { this.caretY.set(null); return; }
+    const focusEl = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement;
+    // Only a caret inside a mounted editor counts (an unmounted chapter can
+    // leave the selection on its bare <section>).
+    if (!focusEl?.closest('.rte-content-editor')) { this.caretY.set(null); return; }
+    const column = this.scroller().nativeElement.querySelector('.book-column');
+    if (!column) { this.caretY.set(null); return; }
+    const range = document.createRange();
+    range.setStart(node, sel.focusOffset);
+    let rect = range.getBoundingClientRect();
+    if (!rect.height) rect = focusEl.getBoundingClientRect();
+    if (!rect.height) { this.caretY.set(null); return; }
+    this.caretY.set(rect.top + rect.height / 2 - column.getBoundingClientRect().top);
   }
 
   private readonly onSelectionChange = (): void => {
@@ -835,8 +858,10 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
     const node = sel?.anchorNode;
     if (!node || !this.host.nativeElement.contains(node)) {
       this.chapterHint.set(null);
+      this.caretY.set(null);
       return;
     }
+    this.updateCaretY();
     this.updateActiveChapter(false);
     this.updateChapterHint();
   };
