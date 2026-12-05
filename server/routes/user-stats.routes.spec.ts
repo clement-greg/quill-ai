@@ -6,7 +6,7 @@ jest.mock('../services/cosmos', () => {
   return { getContainer: fake.getContainer, __fake: fake };
 });
 
-import userStatsRoutes from './user-stats.routes';
+import userStatsRoutes, { countSessions, SESSION_GAP_MS } from './user-stats.routes';
 import { makeTestApp, USER_A } from '../testing/test-app';
 import { FakeCosmos } from '../testing/fake-cosmos';
 
@@ -100,5 +100,80 @@ describe('GET /api/user-stats/writing', () => {
     const res = await getStats();
     expect(res.body.byChapter.map((c: { chapterId: string }) => c.chapterId))
       .toEqual(['ch-recent', 'ch-mid', 'ch-big']);
+  });
+
+  it('counts saves more than 30 minutes apart as separate sessions', async () => {
+    fake.container('chapters').seed({ id: 'ch-s', title: 'S', createdAt: daysAgo(20), owner: USER_A });
+    const base = new Date(Date.now() - 2 * DAY);
+    base.setUTCHours(9, 0, 0, 0);
+    const at = (mins: number) => new Date(base.getTime() + mins * 60_000).toISOString();
+    fake.container('chapter-versions').seed(
+      version('ch-s', at(0), words(10)),
+      version('ch-s', at(20), words(20)),
+      version('ch-s', at(45), words(30)),
+      version('ch-s', at(120), words(40)),
+    );
+
+    const res = await getStats();
+    expect(res.body.daily).toHaveLength(1);
+    expect(res.body.daily[0].sessions).toBe(2);
+  });
+
+  it('buckets words added by the local hour they were saved', async () => {
+    fake.container('chapters').seed({ id: 'ch-h', title: 'H', createdAt: daysAgo(20), owner: USER_A });
+    const saved = new Date(Date.now() - 3 * DAY);
+    saved.setUTCHours(14, 15, 0, 0);
+    fake.container('chapter-versions').seed(version('ch-h', saved.toISOString(), words(50)));
+
+    const res = await getStats();
+    const hourly: number[] = res.body.daily[0].hourly;
+    expect(hourly).toHaveLength(24);
+    expect(hourly[14]).toBe(50);
+    expect(hourly.reduce((a, b) => a + b, 0)).toBe(50);
+  });
+
+  it('reports the current length of each book worked on, skipping archived chapters', async () => {
+    fake.container('books').seed({ id: 'bk-1', title: 'Book One', owner: USER_A });
+    fake.container('chapters').seed(
+      { id: 'ch-1', title: 'One', bookId: 'bk-1', createdAt: daysAgo(20), content: words(100), owner: USER_A },
+      { id: 'ch-2', title: 'Two', bookId: 'bk-1', createdAt: daysAgo(200), content: words(40), owner: USER_A },
+      { id: 'ch-3', title: 'Old', bookId: 'bk-1', archived: true, content: words(999), owner: USER_A },
+    );
+    fake.container('chapter-versions').seed(version('ch-1', daysAgo(2), words(100)));
+
+    const res = await getStats();
+    expect(res.body.byChapter[0].bookId).toBe('bk-1');
+    expect(res.body.books).toEqual([
+      expect.objectContaining({ bookId: 'bk-1', title: 'Book One', totalWords: 140, chapterCount: 2 }),
+    ]);
+  });
+
+  it('leaves out books that are deleted or missing', async () => {
+    fake.container('books').seed({ id: 'bk-gone', title: 'Gone', deleted: true, owner: USER_A });
+    fake.container('chapters').seed(
+      { id: 'ch-a', title: 'A', bookId: 'bk-gone', createdAt: daysAgo(20), owner: USER_A },
+      { id: 'ch-b', title: 'B', bookId: 'bk-missing', createdAt: daysAgo(20), owner: USER_A },
+    );
+    fake.container('chapter-versions').seed(
+      version('ch-a', daysAgo(2), words(10)),
+      version('ch-b', daysAgo(2), words(10)),
+    );
+
+    const res = await getStats();
+    expect(res.body.books).toEqual([]);
+  });
+});
+
+describe('countSessions', () => {
+  it('returns 0 for no saves and 1 for a single save', () => {
+    expect(countSessions([])).toBe(0);
+    expect(countSessions([1000])).toBe(1);
+  });
+
+  it('sorts unsorted times before splitting on the gap', () => {
+    const m = 60_000;
+    expect(countSessions([100 * m, 0, 10 * m, 130 * m])).toBe(2);
+    expect(countSessions([0, SESSION_GAP_MS])).toBe(1);
+    expect(countSessions([0, SESSION_GAP_MS + 1])).toBe(2);
   });
 });

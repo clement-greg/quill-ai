@@ -31,6 +31,8 @@ interface UserSettings {
   aiModels?: AiModelSettings;
   /** Thoughts shown per page in the thoughts list. */
   thoughtsPageSize?: number;
+  /** Words a day the author aims to write, shown on Writing Stats; 0 means no goal. */
+  dailyWordGoal?: number;
   pinHash?: string;
 }
 
@@ -39,6 +41,9 @@ type SettingsField = Exclude<keyof UserSettings, 'id' | 'email'>;
 const isString = (v: unknown) => typeof v === 'string';
 const isBoolean = (v: unknown) => typeof v === 'boolean';
 const isStringArray = (v: unknown) => Array.isArray(v) && v.every(isString);
+export const MAX_DAILY_WORD_GOAL = 100_000;
+const isDailyWordGoal = (v: unknown) =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_DAILY_WORD_GOAL;
 const isGhostCompleteItems = (v: unknown) =>
   Array.isArray(v) &&
   v.every(item => item && isString(item.id) && isString(item.label) && isString(item.prompt));
@@ -65,6 +70,7 @@ const FIELD_VALIDATORS: Record<SettingsField, (v: unknown) => boolean> = {
   dialogueMarkupEnabled: isBoolean,
   aiModels: isAiModelSettings,
   thoughtsPageSize: (v: unknown) => (THOUGHT_PAGE_SIZE_OPTIONS as readonly unknown[]).includes(v),
+  dailyWordGoal: isDailyWordGoal,
   pinHash: isString,
 };
 

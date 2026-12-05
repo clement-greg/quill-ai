@@ -121,6 +121,19 @@ describe('user-settings routes', () => {
     expect(get.body.displayName).toBe('Alice');
   });
 
+  it('PUT / stores a daily word goal and rejects invalid ones', async () => {
+    const ok = await request(app).put('/api/user-settings').set('x-test-user', USER_A).send({ dailyWordGoal: 1000 });
+    expect(ok.status).toBe(200);
+    expect(ok.body.dailyWordGoal).toBe(1000);
+
+    for (const bad of [-1, 12.5, '500', 100_001]) {
+      const res = await request(app).put('/api/user-settings').set('x-test-user', USER_A).send({ dailyWordGoal: bad });
+      expect(res.status).toBe(400);
+    }
+    const cleared = await request(app).put('/api/user-settings').set('x-test-user', USER_A).send({ dailyWordGoal: 0 });
+    expect(cleared.body.dailyWordGoal).toBe(0);
+  });
+
   it('PUT / ignores fields outside the whitelist', async () => {
     await request(app)
       .put('/api/user-settings')

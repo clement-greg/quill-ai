@@ -8,8 +8,14 @@ import { RouterLink } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { ReactiveFormsModule, FormControl, Validators } from '@angular/forms';
 import { HeaderService } from '@app/core/services/header.service';
-import { UserSettingsService } from '@app/core/services/user-settings.service';
+import { UserSettingsService, MAX_DAILY_WORD_GOAL } from '@app/core/services/user-settings.service';
+import {
+  BookStats, ChapterDayStat, ChapterStats, DailyStats,
+  booksInRange, chaptersInRange, goalProgress, hourLabel, hourRangeLabel, hourTotals,
+  inRange, pace, pctChange, peakIndex, previousRange, rewriteRatio, totals, weekdayTotals,
+} from './writing-stats-calc';
 import {
   Chart,
   BarController,
@@ -21,32 +27,6 @@ import {
 } from 'chart.js';
 
 Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
-
-interface ChapterDayStat {
-  chapterId: string;
-  title: string;
-  thumbnailUrl: string | null;
-  wordsAdded: number;
-  wordsDeleted: number;
-  netWords: number;
-}
-
-interface DailyStats {
-  date: string;
-  wordsAdded: number;
-  wordsDeleted: number;
-  chapters: ChapterDayStat[];
-}
-
-interface ChapterStats {
-  chapterId: string;
-  title: string;
-  thumbnailUrl: string | null;
-  wordsAdded: number;
-  wordsDeleted: number;
-  netWords: number;
-  lastSaved: string;
-}
 
 interface StatsSummary {
   totalAdded: number;
@@ -60,6 +40,7 @@ interface StatsSummary {
 interface StatsResponse {
   daily: DailyStats[];
   byChapter: ChapterStats[];
+  books?: BookStats[];
   summary: StatsSummary;
 }
 
@@ -97,7 +78,7 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 @Component({
   selector: 'app-writing-stats',
-  imports: [DecimalPipe, RouterLink, MatButtonModule, MatIconModule],
+  imports: [DecimalPipe, RouterLink, ReactiveFormsModule, MatButtonModule, MatIconModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'writing-stats-host',
@@ -228,11 +209,17 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
             <mat-icon aria-hidden="true">add_circle_outline</mat-icon>
             <span class="stat-value">{{ summary().totalAdded | number }}</span>
             <span class="stat-label">Words Added</span>
+            @if (comparison(); as cmp) {
+              <span class="stat-delta" [class]="deltaClass(cmp.added)">{{ deltaText(cmp.added) }} <span class="stat-delta-vs">vs prev {{ periodLabel() }}</span></span>
+            }
           </div>
           <div class="stat-card deleted">
             <mat-icon aria-hidden="true">remove_circle_outline</mat-icon>
             <span class="stat-value">{{ summary().totalDeleted | number }}</span>
             <span class="stat-label">Words Deleted</span>
+            @if (comparison(); as cmp) {
+              <span class="stat-delta">{{ deltaText(cmp.deleted) }} <span class="stat-delta-vs">vs prev {{ periodLabel() }}</span></span>
+            }
           </div>
           <div class="stat-card net">
             <mat-icon aria-hidden="true">swap_vert</mat-icon>
@@ -240,6 +227,9 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
               {{ summary().net >= 0 ? '+' : '' }}{{ summary().net | number }}
             </span>
             <span class="stat-label">Net Change</span>
+            @if (comparison(); as cmp) {
+              <span class="stat-delta" [class]="deltaClass(cmp.net)">{{ deltaText(cmp.net) }} <span class="stat-delta-vs">vs prev {{ periodLabel() }}</span></span>
+            }
           </div>
           <div class="stat-card streak">
             <mat-icon aria-hidden="true">local_fire_department</mat-icon>
@@ -254,6 +244,58 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
             } @else {
               <span class="stat-value">—</span>
               <span class="stat-label">Best Day</span>
+            }
+          </div>
+        </div>
+
+        <div class="insight-cards" aria-label="Writing pace, revision and goal">
+          <div class="stat-card insight pace">
+            <mat-icon aria-hidden="true">insights</mat-icon>
+            <span class="stat-value">{{ paceStats().perActiveDay === null ? '—' : (paceStats().perActiveDay | number) }}</span>
+            <span class="stat-label">Avg Words / Writing Day</span>
+            @if (paceStats().perSession !== null) {
+              <span class="stat-sub">{{ paceStats().perSession | number }} per session · {{ paceStats().sessions | number }} {{ paceStats().sessions === 1 ? 'session' : 'sessions' }}</span>
+            }
+          </div>
+
+          <div class="stat-card insight rewrite">
+            <mat-icon aria-hidden="true">content_cut</mat-icon>
+            <span class="stat-value">{{ rewrite() === null ? '—' : rewrite() + '%' }}</span>
+            <span class="stat-label">Rewrite Ratio</span>
+            <span class="stat-sub">{{ rewriteHint() }}</span>
+          </div>
+
+          <div class="stat-card insight goal">
+            <mat-icon aria-hidden="true">today</mat-icon>
+            @if (editingGoal()) {
+              <form class="goal-form" (submit)="saveGoal($event)">
+                <label class="goal-label" for="goal-input">Daily goal (net words)</label>
+                <input id="goal-input" class="goal-input" type="number" min="0" [max]="maxGoal" step="50"
+                       inputmode="numeric" [formControl]="goalControl" />
+                <div class="goal-actions">
+                  <button mat-icon-button type="submit" [disabled]="goalControl.invalid" aria-label="Save goal">
+                    <mat-icon>check</mat-icon>
+                  </button>
+                  <button mat-icon-button type="button" (click)="editingGoal.set(false)" aria-label="Cancel">
+                    <mat-icon>close</mat-icon>
+                  </button>
+                </div>
+              </form>
+            } @else if (goal(); as g) {
+              <span class="stat-value">{{ g.todayNet | number }}<span class="goal-of"> / {{ g.goal | number }}</span></span>
+              <span class="stat-label">Today's Goal</span>
+              <div class="goal-bar" role="progressbar" aria-label="Progress toward today's goal"
+                   aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="g.todayPct">
+                <div class="goal-bar-fill" [class.done]="g.todayPct >= 100" [style.width.%]="g.todayPct"></div>
+              </div>
+              <span class="stat-sub">Met on {{ g.daysMet }} of {{ g.days }} days</span>
+              <button mat-button class="goal-edit" (click)="startEditGoal()">
+                <mat-icon>edit</mat-icon> Change goal
+              </button>
+            } @else {
+              <span class="stat-value">—</span>
+              <span class="stat-label">Daily Goal</span>
+              <button mat-stroked-button class="goal-set" (click)="startEditGoal()">Set a daily goal</button>
             }
           </div>
         </div>
@@ -318,7 +360,89 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
           <p class="chart-hint">Select a bar to see which chapters were worked on that {{ chartGranularity() }}.</p>
         </div>
 
-        @if (allData()?.byChapter?.length) {
+        @if (peakHour() !== null) {
+          <div class="chapter-section when-section">
+            <h3 class="chapter-section-title">When You Write</h3>
+            <p class="when-summary">
+              Most words go down <strong>{{ peakHourLabel() }}</strong>
+              @if (peakWeekday() !== null) { and on <strong>{{ weekdayNames[peakWeekday()!] }}s</strong> }.
+            </p>
+            <div class="when-grid">
+              <div class="when-block">
+                <span class="when-caption" id="when-hour-caption">By hour</span>
+                <div class="bars bars-hours" role="list" aria-labelledby="when-hour-caption">
+                  @for (n of hours(); track $index) {
+                    <div class="bar-col" role="listitem"
+                         [attr.aria-label]="hourLabelFor($index) + ': ' + (n | number) + ' words'"
+                         [title]="hourLabelFor($index) + ': ' + (n | number) + ' words'">
+                      <div class="bar" [class.peak]="$index === peakHour()" [style.height.%]="barPct(n, hours())"></div>
+                    </div>
+                  }
+                </div>
+                <div class="bar-axis bar-axis-hours" aria-hidden="true">
+                  <span>12a</span><span>6a</span><span>12p</span><span>6p</span>
+                </div>
+              </div>
+              <div class="when-block">
+                <span class="when-caption" id="when-day-caption">By weekday</span>
+                <div class="bars bars-days" role="list" aria-labelledby="when-day-caption">
+                  @for (n of weekdays7(); track $index) {
+                    <div class="bar-col" role="listitem"
+                         [attr.aria-label]="weekdayNames[$index] + ': ' + (n | number) + ' words'"
+                         [title]="weekdayNames[$index] + ': ' + (n | number) + ' words'">
+                      <div class="bar" [class.peak]="$index === peakWeekday()" [style.height.%]="barPct(n, weekdays7())"></div>
+                    </div>
+                  }
+                </div>
+                <div class="bar-axis bar-axis-days" aria-hidden="true">
+                  @for (d of weekdays; track d) { <span>{{ d }}</span> }
+                </div>
+              </div>
+            </div>
+          </div>
+        }
+
+        @if (rangeBooks().length) {
+          <div class="chapter-section">
+            <h3 class="chapter-section-title">By Book</h3>
+            <div class="chapter-table" role="table" aria-label="Book length and words written this period">
+              <div class="chapter-table-head book-table-head" role="row">
+                <span role="columnheader" aria-label="Cover"></span>
+                <span role="columnheader">Book</span>
+                <span role="columnheader">Chapters</span>
+                <span role="columnheader">Net</span>
+                <span role="columnheader">Total words</span>
+              </div>
+              @for (b of rangeBooks(); track b.bookId) {
+                <div class="chapter-row book-row" role="row">
+                  <span class="ch-thumb" role="cell">
+                    @if (b.thumbnailUrl) {
+                      <img [src]="b.thumbnailUrl" [alt]="b.title" class="ch-thumb-img" />
+                    } @else {
+                      <span class="ch-thumb-placeholder" aria-hidden="true">
+                        <mat-icon>auto_stories</mat-icon>
+                      </span>
+                    }
+                  </span>
+                  <span class="ch-title" role="cell" [title]="b.title">
+                    <a [routerLink]="['/books', b.bookId]" class="ch-link">{{ b.title }}</a>
+                  </span>
+                  <div class="ch-stats" role="presentation">
+                    <span class="bk-chapters" role="cell">{{ b.chaptersWorked }} of {{ b.chapterCount }}</span>
+                    <span class="ch-net" role="cell"
+                          [class.positive]="b.netWords > 0"
+                          [class.negative]="b.netWords < 0">
+                      {{ fmtCount(b.netWords, b.netWords >= 0 ? '+' : '') }}
+                    </span>
+                    <span class="bk-total" role="cell">{{ b.totalWords | number }}</span>
+                  </div>
+                </div>
+              }
+            </div>
+          </div>
+        }
+
+        @if (rangeChapters().length) {
           <div class="chapter-section">
             <h3 class="chapter-section-title">By Chapter</h3>
             <div class="chapter-table" role="table" aria-label="Word counts by chapter">
@@ -330,7 +454,7 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
                 <span role="columnheader">Net</span>
                 <span role="columnheader">Last edited</span>
               </div>
-              @for (ch of allData()!.byChapter; track ch.chapterId) {
+              @for (ch of rangeChapters(); track ch.chapterId) {
                 <div class="chapter-row" role="row">
                   <span class="ch-thumb" role="cell">
                     @if (ch.thumbnailUrl) {
@@ -699,6 +823,163 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       color: var(--mat-sys-on-surface-variant);
       text-align: center;
     }
+
+    .stat-delta {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--mat-sys-on-surface-variant);
+      text-align: center;
+
+      &.up   { color: #2e7d32; }
+      &.down { color: #c62828; }
+    }
+
+    .stat-delta-vs {
+      font-weight: 400;
+      color: var(--mat-sys-on-surface-variant);
+    }
+
+    .stat-sub {
+      font-size: 0.72rem;
+      color: var(--mat-sys-on-surface-variant);
+      text-align: center;
+    }
+
+    .insight-cards {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin: -20px 0 32px;
+
+      @media (max-width: 640px) {
+        grid-template-columns: 1fr;
+      }
+
+      .stat-card.pace mat-icon    { color: var(--mat-sys-primary); }
+      .stat-card.rewrite mat-icon { color: var(--mat-sys-tertiary); }
+      .stat-card.goal mat-icon    { color: #26a69a; }
+    }
+
+    .goal-of {
+      font-size: 1rem;
+      font-weight: 500;
+      color: var(--mat-sys-on-surface-variant);
+    }
+
+    .goal-bar {
+      width: 80%;
+      height: 6px;
+      border-radius: 3px;
+      background: var(--mat-sys-surface-container-highest);
+      overflow: hidden;
+    }
+
+    .goal-bar-fill {
+      height: 100%;
+      border-radius: 3px;
+      background: var(--mat-sys-primary);
+      transition: width 0.3s ease;
+
+      &.done { background: #43a047; }
+    }
+
+    .goal-edit, .goal-set {
+      margin-top: 2px;
+      font-size: 0.75rem;
+
+      mat-icon { font-size: 16px; width: 16px; height: 16px; }
+    }
+
+    .goal-form {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .goal-label {
+      font-size: 0.75rem;
+      color: var(--mat-sys-on-surface-variant);
+    }
+
+    .goal-input {
+      width: 120px;
+      padding: 6px 8px;
+      font-size: 1.1rem;
+      text-align: center;
+      border: 1px solid var(--mat-sys-outline);
+      border-radius: 6px;
+      background: var(--mat-sys-surface);
+      color: var(--mat-sys-on-surface);
+
+      &:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: 1px; }
+    }
+
+    .goal-actions { display: flex; gap: 4px; }
+
+    /* ── When you write ─────────────────────────────────── */
+
+    .when-summary {
+      margin: 0 0 16px;
+      font-size: 0.9rem;
+      color: var(--mat-sys-on-surface);
+    }
+
+    .when-grid {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 32px;
+      padding-bottom: 12px;
+
+      @media (max-width: 640px) {
+        grid-template-columns: 1fr;
+        gap: 20px;
+      }
+    }
+
+    .when-caption {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--mat-sys-on-surface-variant);
+    }
+
+    .bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 3px;
+      height: 90px;
+      border-bottom: 1px solid var(--mat-sys-outline-variant);
+    }
+
+    .bar-col {
+      flex: 1;
+      height: 100%;
+      display: flex;
+      align-items: flex-end;
+    }
+
+    .bar {
+      width: 100%;
+      border-radius: 3px 3px 0 0;
+      background: color-mix(in srgb, var(--mat-sys-primary) 45%, transparent);
+
+      &.peak { background: var(--mat-sys-primary); }
+    }
+
+    .bar-axis {
+      display: flex;
+      margin-top: 4px;
+      font-size: 0.68rem;
+      color: var(--mat-sys-on-surface-variant);
+
+      span { flex: 1; }
+    }
+
+    .bar-axis-days span { text-align: center; }
 
     /* ── Chart ──────────────────────────────────────────── */
 
@@ -1086,6 +1367,47 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       &:hover { text-decoration: underline; }
     }
 
+    .book-table-head,
+    .book-row {
+      grid-template-columns: 44px 1fr 100px 80px 112px;
+    }
+
+    .bk-chapters, .bk-total {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .bk-chapters { color: var(--mat-sys-on-surface-variant); }
+
+    @media (max-width: 599px) {
+      .book-row {
+        grid-template-columns: 44px 1fr;
+      }
+
+      .bk-chapters, .bk-total {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 2px;
+      }
+
+      .book-row .ch-net {
+        flex: 1;
+      }
+
+      .bk-chapters::before { content: 'Chapters'; }
+      .bk-total::before    { content: 'Total'; }
+
+      .bk-chapters::before, .bk-total::before {
+        font-size: 0.65rem;
+        color: var(--mat-sys-on-surface-variant);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+    }
+
     .ch-added, .ch-deleted, .ch-net, .ch-date {
       text-align: right;
       font-variant-numeric: tabular-nums;
@@ -1236,6 +1558,77 @@ export class WritingStatsComponent implements OnInit, AfterViewInit, OnDestroy {
     return this.daysBetween(s, e) > 90 ? 'month' : 'day';
   });
 
+  /** First and last day of the selected range, or null while a custom range is unset. */
+  rangeBounds = computed<[string, string] | null>(() => {
+    const mode = this.activeMode();
+    if (mode === 'custom') {
+      const s = this.customStart();
+      const e = this.customEnd();
+      return s && e ? [s, e] : null;
+    }
+    const cutoff = new Date(this._today);
+    cutoff.setDate(cutoff.getDate() - parseInt(mode));
+    return [localDateStr(cutoff), this.todayStr];
+  });
+
+  periodLabel = computed(() => {
+    const mode = this.activeMode();
+    return mode === 'custom' ? 'period' : `${mode} days`;
+  });
+
+  /** Percent change of each total against the period just before; null when that period isn't loaded. */
+  comparison = computed(() => {
+    const data = this.allData();
+    const range = this.rangeBounds();
+    if (!data || !range) return null;
+    const [ps, pe] = previousRange(range[0], range[1]);
+    if (ps < this.minDateStr) return null;
+    const cur = this.summary();
+    const prev = totals(inRange(data.daily, ps, pe));
+    return {
+      added: pctChange(cur.totalAdded, prev.added),
+      deleted: pctChange(cur.totalDeleted, prev.deleted),
+      net: pctChange(cur.net, prev.net),
+    };
+  });
+
+  paceStats = computed(() => pace(this.filteredDaily()));
+
+  rewrite = computed(() => rewriteRatio(this.summary().totalAdded, this.summary().totalDeleted));
+
+  rewriteHint = computed(() => {
+    const r = this.rewrite();
+    if (r === null) return 'Nothing written yet';
+    if (r >= 75) return 'Mostly revising';
+    if (r >= 25) return 'Drafting and revising';
+    return 'Mostly new words';
+  });
+
+  readonly maxGoal = MAX_DAILY_WORD_GOAL;
+  editingGoal = signal(false);
+  readonly goalControl = new FormControl<number | null>(null, [
+    Validators.required, Validators.min(0), Validators.max(MAX_DAILY_WORD_GOAL), Validators.pattern(/^\d+$/),
+  ]);
+
+  goal = computed(() => {
+    const range = this.rangeBounds();
+    if (!range) return null;
+    return goalProgress(this.allData()?.daily ?? [], this.userSettings.dailyWordGoal(), range[0], range[1], this.todayStr);
+  });
+
+  readonly weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  hours = computed(() => hourTotals(this.filteredDaily()));
+  weekdays7 = computed(() => weekdayTotals(this.filteredDaily()));
+  peakHour = computed(() => peakIndex(this.hours()));
+  peakWeekday = computed(() => peakIndex(this.weekdays7()));
+  peakHourLabel = computed(() => {
+    const h = this.peakHour();
+    return h === null ? '' : hourRangeLabel(h);
+  });
+
+  rangeChapters = computed(() => chaptersInRange(this.filteredDaily(), this.allData()?.byChapter ?? []));
+  rangeBooks = computed(() => booksInRange(this.rangeChapters(), this.allData()?.books ?? []));
+
   private chart?: Chart;
   private chartBuckets: PeriodBucket[] = [];
 
@@ -1361,6 +1754,41 @@ export class WritingStatsComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   // ── Formatters ───────────────────────────────────────────
+
+  deltaText(pct: number | null): string {
+    if (pct === null) return 'New';
+    if (pct === 0) return '±0%';
+    return `${pct > 0 ? '+' : '−'}${Math.abs(pct)}%`;
+  }
+
+  deltaClass(pct: number | null): string {
+    if (pct === null || pct === 0) return 'stat-delta';
+    return pct > 0 ? 'stat-delta up' : 'stat-delta down';
+  }
+
+  hourLabelFor(h: number): string {
+    return hourLabel(h);
+  }
+
+  /** Bar height as a percent of the largest value, with a sliver for any nonzero value. */
+  barPct(n: number, values: number[]): number {
+    const max = Math.max(...values);
+    if (!max || n <= 0) return 0;
+    return Math.max(4, Math.round((n / max) * 100));
+  }
+
+  startEditGoal(): void {
+    this.goalControl.setValue(this.userSettings.dailyWordGoal() || 500);
+    this.editingGoal.set(true);
+    setTimeout(() => document.getElementById('goal-input')?.focus(), 0);
+  }
+
+  saveGoal(event: Event): void {
+    event.preventDefault();
+    if (this.goalControl.invalid) return;
+    this.userSettings.setDailyWordGoal(Number(this.goalControl.value));
+    this.editingGoal.set(false);
+  }
 
   fmtCount(n: number, prefix = ''): string {
     return n === 0 ? '—' : `${prefix}${n.toLocaleString()}`;

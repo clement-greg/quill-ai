@@ -37,6 +37,26 @@ function wordDiff(prevTokens: string[], currTokens: string[]): { added: number; 
   return { added, removed };
 }
 
+/** Saves further apart than this start a new writing session. */
+export const SESSION_GAP_MS = 30 * 60 * 1000;
+
+/** Counts writing sessions in a list of save times: runs of saves less than SESSION_GAP_MS apart. */
+export function countSessions(times: number[]): number {
+  if (!times.length) return 0;
+  const sorted = [...times].sort((a, b) => a - b);
+  let sessions = 1;
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] - sorted[i - 1] > SESSION_GAP_MS) sessions++;
+  }
+  return sessions;
+}
+
+function toLocalHour(isoUtc: string, tz: string): number {
+  const h = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hourCycle: 'h23' })
+    .format(new Date(isoUtc));
+  return parseInt(h, 10) % 24;
+}
+
 function toLocalDateStr(isoUtc: string, tz: string): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: tz,
@@ -98,7 +118,7 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
     const chaptersContainer = getContainer('chapters');
     const chapterIds = [...byChapter.keys()];
 
-    interface ChapterMeta { title: string; thumbnailUrl: string | null; createdAt?: string }
+    interface ChapterMeta { title: string; thumbnailUrl: string | null; createdAt?: string; bookId?: string }
     const chapterMetaMap = new Map<string, ChapterMeta>();
 
     // The last version saved before the window, per chapter: what the first
@@ -114,11 +134,13 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
             imageThumbnailUrl?: string;
             imageUrl?: string;
             createdAt?: string;
+            bookId?: string;
           }>();
           chapterMetaMap.set(id, {
             title: resource?.title?.trim() || 'Untitled Chapter',
             thumbnailUrl: proxyImageUrl(resource?.imageThumbnailUrl ?? resource?.imageUrl),
             createdAt: resource?.createdAt,
+            bookId: resource?.bookId,
           });
         } catch {
           chapterMetaMap.set(id, { title: 'Untitled Chapter', thumbnailUrl: null });
@@ -145,9 +167,12 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
     );
 
     interface DayBucket { added: number; deleted: number }
-    const dailyMap = new Map<string, DayBucket>();
-    const bucket = (date: string): DayBucket => {
-      if (!dailyMap.has(date)) dailyMap.set(date, { added: 0, deleted: 0 });
+    interface DayTotals extends DayBucket { hourly: number[]; saveTimes: number[] }
+    const dailyMap = new Map<string, DayTotals>();
+    const bucket = (date: string): DayTotals => {
+      if (!dailyMap.has(date)) {
+        dailyMap.set(date, { added: 0, deleted: 0, hourly: new Array(24).fill(0), saveTimes: [] });
+      }
       return dailyMap.get(date)!;
     };
 
@@ -185,6 +210,8 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
           const b = bucket(date);
           b.added += added;
           b.deleted += removed;
+          b.hourly[toLocalHour(version.savedAt, tz)] += added;
+          if (added > 0 || removed > 0) b.saveTimes.push(Date.parse(version.savedAt));
           const cb = chapterBucket(date, chapterId);
           cb.added += added;
           cb.deleted += removed;
@@ -203,7 +230,7 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
     // Daily totals, each carrying a per-chapter breakdown of that day's activity
     const daily = Array.from(dailyMap.entries())
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, { added, deleted }]) => {
+      .map(([date, { added, deleted, hourly, saveTimes }]) => {
         const cm = dailyChapterMap.get(date);
         const chapters = cm
           ? Array.from(cm.entries())
@@ -221,7 +248,7 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
               .filter(c => c.wordsAdded > 0 || c.wordsDeleted > 0)
               .sort((a, b) => (b.wordsAdded + b.wordsDeleted) - (a.wordsAdded + a.wordsDeleted))
           : [];
-        return { date, wordsAdded: added, wordsDeleted: deleted, chapters };
+        return { date, wordsAdded: added, wordsDeleted: deleted, sessions: countSessions(saveTimes), hourly, chapters };
       });
 
     const totalAdded   = daily.reduce((s, d) => s + d.wordsAdded, 0);
@@ -248,6 +275,7 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
         const meta = metaFor(id);
         return {
           chapterId: id,
+          bookId: meta.bookId ?? null,
           title: meta.title,
           thumbnailUrl: meta.thumbnailUrl,
           wordsAdded: added,
@@ -263,9 +291,39 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
         b.lastSaved.localeCompare(a.lastSaved) ||
         (b.wordsAdded + b.wordsDeleted) - (a.wordsAdded + a.wordsDeleted));
 
+    // Current length of every book a chapter was worked on in, counted over
+    // its live (non-archived) chapters.
+    const bookIds = [...new Set(byChapterStats.map(c => c.bookId).filter((id): id is string => !!id))];
+    const booksContainer = getContainer('books');
+    const books = (await Promise.all(bookIds.map(async (bookId) => {
+      let title = 'Untitled Book';
+      let thumbnailUrl: string | null = null;
+      try {
+        const { resource } = await booksContainer.item(bookId, bookId).read<{
+          title?: string; thumnailUrl?: string; deleted?: boolean;
+        }>();
+        if (!resource || resource.deleted) return null;
+        title = resource.title?.trim() || title;
+        thumbnailUrl = proxyImageUrl(resource.thumnailUrl);
+      } catch {
+        return null;
+      }
+      const { resources: bookChapters } = await chaptersContainer.items
+        .query(withOwnerFilter(req, {
+          query:
+            'SELECT c.content FROM c WHERE c.bookId = @bookId ' +
+            'AND (NOT IS_DEFINED(c.archived) OR c.archived = false)',
+          parameters: [{ name: '@bookId', value: bookId }],
+        }))
+        .fetchAll();
+      const totalWords = bookChapters.reduce((sum: number, c: { content?: string }) => sum + tokenize(c.content ?? '').length, 0);
+      return { bookId, title, thumbnailUrl, totalWords, chapterCount: bookChapters.length };
+    }))).filter((b): b is NonNullable<typeof b> => b !== null);
+
     res.json({
       daily,
       byChapter: byChapterStats,
+      books,
       summary: {
         totalAdded,
         totalDeleted,

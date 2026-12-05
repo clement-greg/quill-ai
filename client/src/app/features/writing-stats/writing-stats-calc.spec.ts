@@ -1,0 +1,166 @@
+import {
+  addDays, booksInRange, BookStats, chaptersInRange, ChapterStats, DailyStats, daysInclusive,
+  goalProgress, hourLabel, hourRangeLabel, hourTotals, inRange, pace, pctChange, peakIndex,
+  previousRange, rewriteRatio, totals, weekdayTotals,
+} from './writing-stats-calc';
+
+const day = (date: string, added: number, deleted = 0, extra: Partial<DailyStats> = {}): DailyStats => ({
+  date, wordsAdded: added, wordsDeleted: deleted, chapters: [], ...extra,
+});
+
+const ch = (chapterId: string, added: number, deleted = 0) => ({
+  chapterId, title: chapterId.toUpperCase(), thumbnailUrl: null,
+  wordsAdded: added, wordsDeleted: deleted, netWords: added - deleted,
+});
+
+describe('writing-stats-calc', () => {
+  describe('dates', () => {
+    it('adds days across month and year boundaries', () => {
+      expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+      expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
+    });
+
+    it('counts days inclusively', () => {
+      expect(daysInclusive('2026-11-01', '2026-11-01')).toBe(1);
+      expect(daysInclusive('2026-11-01', '2026-11-30')).toBe(30);
+    });
+
+    it('previousRange is the same length and ends the day before', () => {
+      expect(previousRange('2026-11-04', '2026-12-04')).toEqual(['2026-10-04', '2026-11-03']);
+      expect(previousRange('2026-12-04', '2026-12-04')).toEqual(['2026-12-03', '2026-12-03']);
+    });
+  });
+
+  describe('totals and pctChange', () => {
+    it('sums the days in a range', () => {
+      const daily = [day('2026-11-01', 100, 10), day('2026-11-05', 50, 5), day('2026-11-10', 999)];
+      expect(totals(inRange(daily, '2026-11-01', '2026-11-05'))).toEqual({ added: 150, deleted: 15, net: 135 });
+      expect(totals([])).toEqual({ added: 0, deleted: 0, net: 0 });
+    });
+
+    it('returns null with nothing to compare, and handles negative baselines', () => {
+      expect(pctChange(100, 0)).toBeNull();
+      expect(pctChange(118, 100)).toBe(18);
+      expect(pctChange(50, 100)).toBe(-50);
+      expect(pctChange(-50, -100)).toBe(50);
+    });
+  });
+
+  describe('pace', () => {
+    it('averages words added over active days and sessions', () => {
+      const daily = [
+        day('2026-11-01', 900, 0, { sessions: 2 }),
+        day('2026-11-02', 0),
+        day('2026-11-03', 300, 100, { sessions: 1 }),
+      ];
+      expect(pace(daily)).toEqual({ activeDays: 2, sessions: 3, perActiveDay: 600, perSession: 400 });
+    });
+
+    it('counts an active day without session data as one session', () => {
+      expect(pace([day('2026-11-01', 500)]).sessions).toBe(1);
+    });
+
+    it('returns nulls with no activity', () => {
+      expect(pace([])).toEqual({ activeDays: 0, sessions: 0, perActiveDay: null, perSession: null });
+    });
+  });
+
+  it('rewriteRatio is words cut per 100 added', () => {
+    expect(rewriteRatio(4950, 4950)).toBe(100);
+    expect(rewriteRatio(20201, 600)).toBe(3);
+    expect(rewriteRatio(0, 50)).toBeNull();
+  });
+
+  describe('when you write', () => {
+    it('sums hourly buckets and skips days without them', () => {
+      const h1 = new Array(24).fill(0); h1[9] = 100; h1[21] = 50;
+      const h2 = new Array(24).fill(0); h2[21] = 25;
+      const out = hourTotals([day('2026-11-01', 150, 0, { hourly: h1 }), day('2026-11-02', 25, 0, { hourly: h2 }), day('2026-11-03', 10)]);
+      expect(out[9]).toBe(100);
+      expect(out[21]).toBe(75);
+      expect(out).toHaveLength(24);
+    });
+
+    it('sums words added by weekday, Sunday first', () => {
+      // 2026-11-01 is a Sunday, 2026-11-07 a Saturday
+      const out = weekdayTotals([day('2026-11-01', 10), day('2026-11-08', 5), day('2026-11-07', 3)]);
+      expect(out[0]).toBe(15);
+      expect(out[6]).toBe(3);
+    });
+
+    it('peakIndex finds the largest value and is null when all zero', () => {
+      expect(peakIndex([0, 4, 9, 9])).toBe(2);
+      expect(peakIndex([0, 0])).toBeNull();
+    });
+
+    it('labels hours on a 12-hour clock', () => {
+      expect(hourLabel(0)).toBe('12 AM');
+      expect(hourLabel(12)).toBe('12 PM');
+      expect(hourLabel(21)).toBe('9 PM');
+      expect(hourRangeLabel(23)).toBe('11 PM – 12 AM');
+    });
+  });
+
+  describe('chaptersInRange', () => {
+    it('aggregates only the given days, most recently edited first', () => {
+      const daily = [
+        day('2026-11-01', 0, 0, { chapters: [ch('a', 100), ch('b', 10)] }),
+        day('2026-11-03', 0, 0, { chapters: [ch('a', 20, 5)] }),
+        day('2026-11-04', 0, 0, { chapters: [ch('c', 1)] }),
+      ];
+      const known: ChapterStats[] = [{ ...ch('a', 0), bookId: 'bk', lastSaved: '2026-01-01' }];
+      const rows = chaptersInRange(daily, known);
+      expect(rows.map(r => r.chapterId)).toEqual(['c', 'a', 'b']);
+      expect(rows[1]).toMatchObject({ wordsAdded: 120, wordsDeleted: 5, netWords: 115, lastSaved: '2026-11-03', bookId: 'bk' });
+      expect(rows[0].bookId).toBeNull();
+    });
+
+    it('drops chapters with no activity', () => {
+      expect(chaptersInRange([day('2026-11-01', 0, 0, { chapters: [ch('z', 0)] })], [])).toEqual([]);
+    });
+  });
+
+  describe('booksInRange', () => {
+    const books: BookStats[] = [
+      { bookId: 'b1', title: 'One', thumbnailUrl: null, totalWords: 50000, chapterCount: 20 },
+      { bookId: 'b2', title: 'Two', thumbnailUrl: null, totalWords: 9000, chapterCount: 4 },
+    ];
+    const row = (chapterId: string, bookId: string | null, added: number, lastSaved: string): ChapterStats =>
+      ({ ...ch(chapterId, added), bookId, lastSaved });
+
+    it('rolls chapters up into their books, skipping unknown books', () => {
+      const out = booksInRange([
+        row('a', 'b1', 100, '2026-11-01'),
+        row('b', 'b1', 50, '2026-11-05'),
+        row('c', 'b2', 10, '2026-11-03'),
+        row('d', 'missing', 999, '2026-11-09'),
+        row('e', null, 999, '2026-11-09'),
+      ], books);
+      expect(out.map(b => b.bookId)).toEqual(['b1', 'b2']);
+      expect(out[0]).toMatchObject({ netWords: 150, chaptersWorked: 2, lastSaved: '2026-11-05', totalWords: 50000 });
+    });
+  });
+
+  describe('goalProgress', () => {
+    const daily = [day('2026-12-01', 1200), day('2026-12-02', 300), day('2026-12-04', 600, 100)];
+
+    it('is null without a goal', () => {
+      expect(goalProgress(daily, 0, '2026-12-01', '2026-12-04', '2026-12-04')).toBeNull();
+    });
+
+    it("reports today's net and the days the goal was met", () => {
+      expect(goalProgress(daily, 1000, '2026-12-01', '2026-12-04', '2026-12-04')).toEqual({
+        goal: 1000, todayNet: 500, todayPct: 50, daysMet: 1, days: 4,
+      });
+    });
+
+    it('caps progress at 100 and floors it at 0', () => {
+      expect(goalProgress(daily, 250, '2026-12-01', '2026-12-04', '2026-12-04')!.todayPct).toBe(100);
+      expect(goalProgress([day('2026-12-04', 0, 50)], 250, '2026-12-01', '2026-12-04', '2026-12-04')!.todayPct).toBe(0);
+    });
+
+    it('counts days only through today', () => {
+      expect(goalProgress(daily, 1000, '2026-12-01', '2026-12-31', '2026-12-04')!.days).toBe(4);
+    });
+  });
+});
