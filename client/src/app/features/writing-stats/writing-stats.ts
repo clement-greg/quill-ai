@@ -16,7 +16,7 @@ import { UserSettingsService, MAX_DAILY_WORD_GOAL } from '@app/core/services/use
 import {
   BookStats, ChapterDayStat, ChapterStats, DailyStats,
   booksInRange, chaptersInRange, goalProgress, hourLabel, hourRangeLabel, hourTotals,
-  chapterDailySeries, inRange, pace, friendlyDate, fullDate, pctChange, peakIndex, previousRange, rewriteRatio, totals, weekdayTotals,
+  inRange, pace, friendlyDate, fullDate, pctChange, peakIndex, previousRange, rewriteRatio, totals, weekdayTotals,
 } from './writing-stats-calc';
 import {
   Chart,
@@ -1655,16 +1655,16 @@ export class WritingStatsComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private dialog = inject(MatDialog);
 
-  /** Opens a chart of one chapter's words added and removed per day over the selected range. */
+  /** Opens a chart of one chapter's words added and removed per day, starting on the selected range. */
   openChapterHistory(ch: ChapterStats): void {
-    const range = this.rangeBounds();
-    if (!range) return;
     const mode = this.activeMode();
+    const range = this.rangeBounds();
     const data: ChapterHistoryData = {
       chapterId: ch.chapterId,
       title: ch.title,
-      rangeLabel: mode === 'custom' ? `${fullDate(range[0])} – ${fullDate(range[1])}` : `Last ${mode} days`,
-      points: chapterDailySeries(this.allData()?.daily ?? [], ch.chapterId, range[0], range[1]),
+      today: this.todayStr,
+      range: mode === 'custom' ? (range ? 'custom' : '30') : mode,
+      custom: mode === 'custom' && range ? range : undefined,
     };
     this.dialog.open(ChapterHistoryDialog, { data, width: '720px', maxWidth: '95vw' });
   }

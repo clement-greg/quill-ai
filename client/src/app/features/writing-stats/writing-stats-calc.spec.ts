@@ -1,5 +1,5 @@
 import {
-  addDays, booksInRange, chapterDailySeries, friendlyDate, fullDate, BookStats, chaptersInRange, ChapterStats, DailyStats, daysInclusive,
+  addDays, booksInRange, chapterHistoryBounds, fillDailySeries, friendlyDate, fullDate, BookStats, chaptersInRange, ChapterStats, DailyStats, daysInclusive,
   goalProgress, hourLabel, hourRangeLabel, hourTotals, inRange, pace, pctChange, peakIndex,
   previousRange, rewriteRatio, totals, weekdayTotals,
 } from './writing-stats-calc';
@@ -194,19 +194,36 @@ describe('writing-stats-calc', () => {
       expect(fullDate('')).toBe('');
     });
   });
-  describe('chapterDailySeries', () => {
-    it('fills every day in range and sums only the chosen chapter', () => {
-      const daily = [
-        day('2026-11-01', 0, 0, { chapters: [ch('a', 100, 10), ch('b', 50)] }),
-        day('2026-11-03', 0, 0, { chapters: [ch('a', 20, 5)] }),
-        day('2026-11-05', 0, 0, { chapters: [ch('a', 999)] }),
-      ];
-      expect(chapterDailySeries(daily, 'a', '2026-11-01', '2026-11-04')).toEqual([
+
+  describe('chapter history', () => {
+    const history = [
+      { date: '2025-06-10', wordsAdded: 500, wordsDeleted: 0 },
+      { date: '2026-11-01', wordsAdded: 100, wordsDeleted: 10 },
+      { date: '2026-11-03', wordsAdded: 20, wordsDeleted: 5 },
+    ];
+
+    it('fills every day in range with zeros where nothing happened', () => {
+      expect(fillDailySeries(history, '2026-11-01', '2026-11-04')).toEqual([
         { date: '2026-11-01', added: 100, deleted: 10 },
         { date: '2026-11-02', added: 0, deleted: 0 },
         { date: '2026-11-03', added: 20, deleted: 5 },
         { date: '2026-11-04', added: 0, deleted: 0 },
       ]);
+    });
+
+    it('counts preset ranges back from today like the page does', () => {
+      expect(chapterHistoryBounds('30', '2026-12-05', history)).toEqual(['2026-11-05', '2026-12-05']);
+      expect(chapterHistoryBounds('365', '2026-12-05', history)).toEqual(['2025-12-05', '2026-12-05']);
+    });
+
+    it('starts all time at the first recorded day, or today with no history', () => {
+      expect(chapterHistoryBounds('all', '2026-12-05', history)).toEqual(['2025-06-10', '2026-12-05']);
+      expect(chapterHistoryBounds('all', '2026-12-05', [])).toEqual(['2026-12-05', '2026-12-05']);
+    });
+
+    it('uses the custom bounds when given', () => {
+      expect(chapterHistoryBounds('custom', '2026-12-05', history, ['2026-10-01', '2026-10-31']))
+        .toEqual(['2026-10-01', '2026-10-31']);
     });
   });
 });
