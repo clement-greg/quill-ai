@@ -1,5 +1,5 @@
 import {
-  addDays, booksInRange, chapterHistoryBounds, fillDailySeries, friendlyDate, fullDate, BookStats, chaptersInRange, ChapterStats, DailyStats, daysInclusive,
+  addDays, booksInRange, chapterHistoryBounds, fillDailySeries, groupByWeek, spansMoreThanTwoMonths, friendlyDate, fullDate, BookStats, chaptersInRange, ChapterStats, DailyStats, daysInclusive,
   goalProgress, hourLabel, hourRangeLabel, hourTotals, inRange, pace, pctChange, peakIndex,
   previousRange, rewriteRatio, totals, weekdayTotals,
 } from './writing-stats-calc';
@@ -219,6 +219,28 @@ describe('writing-stats-calc', () => {
     it('starts all time at the first recorded day, or today with no history', () => {
       expect(chapterHistoryBounds('all', '2026-12-05', history)).toEqual(['2025-06-10', '2026-12-05']);
       expect(chapterHistoryBounds('all', '2026-12-05', [])).toEqual(['2026-12-05', '2026-12-05']);
+    });
+
+    it('detects spans longer than two calendar months', () => {
+      expect(spansMoreThanTwoMonths('2026-10-05', '2026-12-05')).toBe(false);
+      expect(spansMoreThanTwoMonths('2026-10-04', '2026-12-05')).toBe(true);
+      expect(spansMoreThanTwoMonths('2026-12-05', '2026-12-05')).toBe(false);
+    });
+
+    it('groups days into Sunday-to-Saturday weeks, trimming the ends', () => {
+      // 2026-11-04 is a Wednesday; 2026-11-08 and 2026-11-15 are Sundays.
+      const days = fillDailySeries([
+        { date: '2026-11-04', wordsAdded: 10, wordsDeleted: 1 },
+        { date: '2026-11-07', wordsAdded: 5, wordsDeleted: 0 },
+        { date: '2026-11-08', wordsAdded: 7, wordsDeleted: 2 },
+        { date: '2026-11-16', wordsAdded: 3, wordsDeleted: 3 },
+      ], '2026-11-04', '2026-11-16');
+      expect(groupByWeek(days)).toEqual([
+        { date: '2026-11-04', end: '2026-11-07', added: 15, deleted: 1 },
+        { date: '2026-11-08', end: '2026-11-14', added: 7, deleted: 2 },
+        { date: '2026-11-15', end: '2026-11-16', added: 3, deleted: 3 },
+      ]);
+      expect(groupByWeek([])).toEqual([]);
     });
 
     it('uses the custom bounds when given', () => {
