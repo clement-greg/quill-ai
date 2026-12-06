@@ -287,3 +287,31 @@ export function fullDate(ds: string, locale?: string): string {
     weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
   });
 }
+
+// ── Chapter history ──────────────────────────────────────────────────────────
+
+export interface ChapterDayPoint {
+  date: string;
+  added: number;
+  deleted: number;
+}
+
+/** One point per day from start to end for a single chapter, with zeros on days it wasn't touched. */
+export function chapterDailySeries(daily: DailyStats[], chapterId: string, start: string, end: string): ChapterDayPoint[] {
+  const byDate = new Map<string, ChapterDayPoint>();
+  for (const d of daily) {
+    if (d.date < start || d.date > end) continue;
+    for (const c of d.chapters) {
+      if (c.chapterId !== chapterId) continue;
+      const p = byDate.get(d.date) ?? { date: d.date, added: 0, deleted: 0 };
+      p.added += c.wordsAdded;
+      p.deleted += c.wordsDeleted;
+      byDate.set(d.date, p);
+    }
+  }
+  const out: ChapterDayPoint[] = [];
+  for (let ds = start; ds <= end; ds = addDays(ds, 1)) {
+    out.push(byDate.get(ds) ?? { date: ds, added: 0, deleted: 0 });
+  }
+  return out;
+}
