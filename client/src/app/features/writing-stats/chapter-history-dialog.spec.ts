@@ -79,9 +79,19 @@ describe('ChapterHistoryDialog', () => {
     pick('All time');
     expect(text()).toContain('All time, since');
     expect(text()).toContain('+1,050 added');
+    expect(text()).toContain('per week');
     pick('90 days');
     expect(text()).toContain('Last 90 days');
+    expect(text()).toContain('per day');
     expect(text()).toContain('+150 added');
+  });
+
+  it('keeps all time by day when the history is two months or less', () => {
+    const { text, respond, pick } = setup();
+    respond([{ date: '2026-11-01', wordsAdded: 40, wordsDeleted: 0 }]);
+    pick('All time');
+    expect(text()).toContain('per day');
+    expect(text()).toContain('+40 added');
   });
 
   it('offers the custom range when the page had one', () => {

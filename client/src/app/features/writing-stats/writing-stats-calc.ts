@@ -291,7 +291,10 @@ export function fullDate(ds: string, locale?: string): string {
 // ── Chapter history ──────────────────────────────────────────────────────────
 
 export interface ChapterDayPoint {
+  /** The day, or the first day of a weekly bucket. */
   date: string;
+  /** Last day of a weekly bucket; absent for a single day. */
+  end?: string;
   added: number;
   deleted: number;
 }
@@ -333,6 +336,33 @@ export function fillDailySeries(history: ChapterHistoryDay[], start: string, end
   const out: ChapterDayPoint[] = [];
   for (let ds = start; ds <= end; ds = addDays(ds, 1)) {
     out.push(byDate.get(ds) ?? { date: ds, added: 0, deleted: 0 });
+  }
+  return out;
+}
+
+/** True when start is more than two calendar months before end. */
+export function spansMoreThanTwoMonths(start: string, end: string): boolean {
+  const d = parseDate(end);
+  d.setMonth(d.getMonth() - 2);
+  return start < formatDate(d);
+}
+
+/**
+ * Rolls consecutive daily points into Sunday-to-Saturday weeks. The first and
+ * last weeks are trimmed to the points given, so each bucket's date and end
+ * are days actually covered.
+ */
+export function groupByWeek(points: ChapterDayPoint[]): ChapterDayPoint[] {
+  const out: ChapterDayPoint[] = [];
+  for (const p of points) {
+    const last = out[out.length - 1];
+    if (last && parseDate(p.date).getDay() !== 0) {
+      last.added += p.added;
+      last.deleted += p.deleted;
+      last.end = p.date;
+    } else {
+      out.push({ date: p.date, end: p.date, added: p.added, deleted: p.deleted });
+    }
   }
   return out;
 }

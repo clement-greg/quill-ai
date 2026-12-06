@@ -13,6 +13,7 @@ import {
 } from 'chart.js';
 import {
   ChapterDayPoint, ChapterHistoryDay, ChapterHistoryRange, chapterHistoryBounds, fillDailySeries, fullDate,
+  groupByWeek, spansMoreThanTwoMonths,
 } from './writing-stats-calc';
 
 Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
@@ -89,7 +90,7 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
           </button>
         }
       </div>
-      <p class="ch-dialog-sub">Words added and removed per day · {{ rangeLabel() }}</p>
+      <p class="ch-dialog-sub">Words added and removed per {{ unit() }} · {{ rangeLabel() }}</p>
 
       @if (error()) {
         <p class="ch-dialog-error" role="alert">{{ error() }}</p>
@@ -104,7 +105,7 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       }
       <div class="ch-dialog-chart" [class.hidden]="error()">
         <canvas #canvas role="img"
-                [attr.aria-label]="'Bar chart of words added and removed per day for ' + data.title + ', ' + rangeLabel()"></canvas>
+                [attr.aria-label]="'Bar chart of words added and removed per ' + unit() + ' for ' + data.title + ', ' + rangeLabel()"></canvas>
         @if (!history() && !error()) {
           <div class="ch-dialog-loading" aria-label="Loading chapter history">
             <mat-spinner diameter="40" />
@@ -205,9 +206,16 @@ export class ChapterHistoryDialog implements AfterViewInit, OnDestroy {
   readonly bounds = computed(() =>
     chapterHistoryBounds(this.range(), this.data.today, this.history() ?? [], this.data.custom));
 
+  /** All time is charted by week once it covers more than two months, so the bars stay readable. */
+  readonly unit = computed<'day' | 'week'>(() => {
+    const [start, end] = this.bounds();
+    return this.range() === 'all' && spansMoreThanTwoMonths(start, end) ? 'week' : 'day';
+  });
+
   readonly points = computed(() => {
     const [start, end] = this.bounds();
-    return fillDailySeries(this.history() ?? [], start, end);
+    const daily = fillDailySeries(this.history() ?? [], start, end);
+    return this.unit() === 'week' ? groupByWeek(daily) : daily;
   });
 
   readonly totals = computed(() => {
@@ -276,7 +284,13 @@ export class ChapterHistoryDialog implements AfterViewInit, OnDestroy {
           legend: { display: true, labels: { color: tick, boxWidth: 12 } },
           tooltip: {
             callbacks: {
-              title: items => items.length ? fullDate(this.points()[items[0].dataIndex].date) : '',
+              title: items => {
+                if (!items.length) return '';
+                const p = this.points()[items[0].dataIndex];
+                return p.end && p.end !== p.date
+                  ? `${shortDate(p.date, true)} – ${shortDate(p.end, true)}`
+                  : fullDate(p.date);
+              },
               label: ctx => `${ctx.dataset.label}: ${Math.abs(ctx.parsed.y as number).toLocaleString()} words`,
               footer: items => {
                 if (!items.length) return '';
