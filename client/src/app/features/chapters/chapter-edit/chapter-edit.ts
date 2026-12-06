@@ -30,6 +30,7 @@ import { EntityQuoteService } from '@app/features/entities/entity-quote.service'
 import { TimelineEventService } from '@app/features/entities/timeline-event.service';
 import { ChapterAnalysisDialogComponent, ChapterAnalysisDialogData, ChapterAnalysisDialogResult } from './chapter-analysis-dialog';
 import { FactCheckPanelComponent } from './fact-check-panel';
+import { ChapterPhotosPanelComponent } from './chapter-photos-panel/chapter-photos-panel';
 import { FactCheckToastComponent, FactCheckToastData } from './fact-check-toast';
 import { DraftDiffDialogComponent, DraftDiffDialogData } from './draft-diff-dialog';
 import { BookSlot, makeSlot, slotsToSave } from './book-slot';
@@ -84,7 +85,7 @@ import { adjacentChapters, ChapterNavItem } from './chapter-nav';
     MatProgressSpinnerModule, MatTabsModule, MatExpansionModule, MatDialogModule, MatMenuModule, MatTooltipModule,
     SlideOutPanelContainer, EntityEditComponent, RichTextEditorComponent, AiStatsComponent, ChapterOutlineComponent,
     QuillReviewPanelComponent, VersionHistoryPanelComponent, MentionedEntitiesPanelComponent, DialogueTaggingStatusComponent,
-    FactCheckPanelComponent, BookEditorComponent, MatButtonToggleModule,
+    FactCheckPanelComponent, BookEditorComponent, MatButtonToggleModule, ChapterPhotosPanelComponent,
   ],
   templateUrl: './chapter-edit.html',
   styleUrls: ['./chapter-edit.scss', './chapter-edit-book-mode.scss'],

@@ -12,6 +12,9 @@ jest.mock('../services/chapter-chunks', () => ({
 jest.mock('../services/chapter-summary', () => ({
   refreshChapterSummary: jest.fn(),
 }));
+jest.mock('../services/storage', () => ({
+  deleteBlob: jest.fn().mockResolvedValue(undefined),
+}));
 
 import chapterRoutes from './chapter.routes';
 import { makeTestApp, USER_A, USER_B, COLLABORATOR } from '../testing/test-app';
@@ -117,5 +120,64 @@ describe('chapter routes — owner guard', () => {
       .set('x-test-user', USER_A)
       .send([{ id: 'ch-b', sortOrder: 99 }]);
     expect(fake.container('chapters').get('ch-b')!.sortOrder).toBeUndefined();
+  });
+});
+
+describe('chapter routes — photos', () => {
+  const photo = (n: number) => ({
+    url: `https://blob.example/img/p${n}.jpg`,
+    thumbnailUrl: `https://blob.example/img/p${n}_thumb.webp`,
+  });
+
+  it('attaches photos and lists them back', async () => {
+    const add = await request(app).post('/api/chapters/ch-a/photos')
+      .set('x-test-user', USER_A).send({ photos: [photo(1), photo(2)] });
+    expect(add.status).toBe(200);
+    expect(add.body.photos).toEqual([photo(1), photo(2)]);
+
+    const list = await request(app).get('/api/chapters/ch-a/photos').set('x-test-user', USER_A);
+    expect(list.body.photos).toEqual([photo(1), photo(2)]);
+  });
+
+  it('lets a collaborator attach photos', async () => {
+    const res = await request(app).post('/api/chapters/ch-a/photos')
+      .set('x-test-user', COLLABORATOR).send({ photos: [photo(1)] });
+    expect(res.status).toBe(200);
+  });
+
+  it('rejects a malformed photo list', async () => {
+    const res = await request(app).post('/api/chapters/ch-a/photos')
+      .set('x-test-user', USER_A).send({ photos: [{ url: 'x' }] });
+    expect(res.status).toBe(400);
+  });
+
+  it('hides another user’s chapter photos behind a 404', async () => {
+    const get = await request(app).get('/api/chapters/ch-b/photos').set('x-test-user', USER_A);
+    expect(get.status).toBe(404);
+    const add = await request(app).post('/api/chapters/ch-b/photos')
+      .set('x-test-user', USER_A).send({ photos: [photo(1)] });
+    expect(add.status).toBe(404);
+  });
+
+  it('removes a photo by url and deletes its blobs', async () => {
+    const { deleteBlob } = jest.requireMock('../services/storage') as { deleteBlob: jest.Mock };
+    deleteBlob.mockClear();
+    await request(app).post('/api/chapters/ch-a/photos')
+      .set('x-test-user', USER_A).send({ photos: [photo(1), photo(2)] });
+    const res = await request(app).delete('/api/chapters/ch-a/photos')
+      .query({ url: photo(1).url }).set('x-test-user', USER_A);
+    expect(res.status).toBe(200);
+    expect(res.body.photos).toEqual([photo(2)]);
+    expect(deleteBlob).toHaveBeenCalledWith('p1.jpg');
+    expect(deleteBlob).toHaveBeenCalledWith('p1_thumb.webp');
+  });
+
+  it('keeps stored photos when a PUT carries a stale copy', async () => {
+    await request(app).post('/api/chapters/ch-a/photos')
+      .set('x-test-user', USER_A).send({ photos: [photo(1)] });
+    await request(app).put('/api/chapters/ch-a')
+      .set('x-test-user', USER_A).send({ id: 'ch-a', title: 'Alice One', bookId: 'b-a', content: '<p>x</p>' });
+    const list = await request(app).get('/api/chapters/ch-a/photos').set('x-test-user', USER_A);
+    expect(list.body.photos).toEqual([photo(1)]);
   });
 });

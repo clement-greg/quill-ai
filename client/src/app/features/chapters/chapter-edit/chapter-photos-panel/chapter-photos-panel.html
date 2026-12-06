@@ -1,0 +1,101 @@
+<div class="cp-panel"
+     [class.drag-over]="dragOver()"
+     (dragover)="onDragOver($event)"
+     (dragleave)="onDragLeave($event)"
+     (drop)="onDrop($event)">
+
+  <div class="cp-header">
+    <span class="cp-title">Photos</span>
+    @if (photos().length) {
+      <span class="cp-count">{{ photos().length }}</span>
+    }
+    <button mat-stroked-button class="cp-add-btn" (click)="fileInput.click()" [disabled]="uploadingCount() > 0">
+      <mat-icon>add_photo_alternate</mat-icon>
+      Add photos
+    </button>
+    <input #fileInput type="file" accept="image/*" multiple hidden (change)="onFileSelected($event)" />
+  </div>
+
+  <div class="cp-body">
+    @if (loading()) {
+      <div class="cp-center"><mat-spinner diameter="32" aria-label="Loading photos"></mat-spinner></div>
+    } @else {
+      @if (photos().length || uploadingCount()) {
+        <div class="cp-grid">
+          @for (photo of photos(); track photo.url; let i = $index) {
+            <button type="button" class="cp-thumb" (click)="openLightbox(i)" [attr.aria-label]="'Open photo ' + (i + 1)">
+              <img [src]="proxyUrl(photo.thumbnailUrl || photo.url)" alt="" loading="lazy" draggable="false" />
+            </button>
+          }
+          @for (slot of uploadingSlots(); track slot) {
+            <div class="cp-thumb cp-thumb-uploading" role="status" aria-label="Uploading photo">
+              <mat-spinner diameter="24"></mat-spinner>
+            </div>
+          }
+        </div>
+      }
+
+      <div class="cp-drop-hint" [class.cp-drop-hint-empty]="!photos().length && !uploadingCount()"
+           (click)="fileInput.click()">
+        <mat-icon>{{ dragOver() ? 'add_photo_alternate' : 'photo_library' }}</mat-icon>
+        <span>{{ dragOver() ? 'Drop to add' : 'Drag photos here, paste from the clipboard, or click to choose' }}</span>
+      </div>
+    }
+  </div>
+</div>
+
+<ng-template #lightbox>
+  @if (currentPhoto(); as photo) {
+    <div class="cp-lightbox-overlay" role="dialog" aria-modal="true" aria-label="Chapter photo" (click)="closeLightbox()">
+      <div class="cp-lightbox-content" tabindex="0"
+           (click)="$event.stopPropagation()"
+           (touchstart)="onTouchStart($event)"
+           (touchend)="onTouchEnd($event)">
+
+        <button mat-icon-button class="cp-lightbox-close" (click)="closeLightbox()" matTooltip="Close" aria-label="Close">
+          <mat-icon>close</mat-icon>
+        </button>
+
+        @if (photos().length > 1) {
+          <button mat-icon-button class="cp-lightbox-prev" (click)="prev()" matTooltip="Previous" aria-label="Previous photo">
+            <mat-icon>chevron_left</mat-icon>
+          </button>
+        }
+
+        @for (_ of [lightboxKey()]; track _) {
+          <div [class]="'cp-lightbox-image-wrap slide-' + slideDir()">
+            @if (!lightboxLoaded()) {
+              <mat-spinner class="cp-lightbox-spinner" diameter="48" aria-label="Loading photo"></mat-spinner>
+            }
+            <img [src]="proxyUrl(photo.url)" alt="Chapter photo" class="cp-lightbox-image" draggable="false"
+                 [class.loading]="!lightboxLoaded()"
+                 (load)="lightboxLoaded.set(true)"
+                 (error)="lightboxLoaded.set(true)" />
+          </div>
+        }
+
+        @if (photos().length > 1) {
+          <button mat-icon-button class="cp-lightbox-next" (click)="next()" matTooltip="Next" aria-label="Next photo">
+            <mat-icon>chevron_right</mat-icon>
+          </button>
+        }
+
+        <div class="cp-lightbox-footer">
+          <span class="cp-lightbox-counter">{{ lightboxIndex() + 1 }} of {{ photos().length }}</span>
+        </div>
+
+        <div class="cp-lightbox-actions">
+          <button mat-stroked-button class="cp-lightbox-action-btn cp-lightbox-action-delete" [disabled]="deleting()"
+                  (click)="deleteCurrent()" aria-label="Remove photo">
+            @if (deleting()) {
+              <mat-spinner class="cp-lightbox-action-spinner" diameter="18"></mat-spinner>
+            } @else {
+              <mat-icon>delete</mat-icon>
+            }
+            {{ deleting() ? 'Removing…' : 'Remove' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  }
+</ng-template>
