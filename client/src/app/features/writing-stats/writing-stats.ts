@@ -8,13 +8,15 @@ import { RouterLink } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { MatDialog } from '@angular/material/dialog';
+import { ChapterHistoryDialog, ChapterHistoryData } from './chapter-history-dialog';
 import { ReactiveFormsModule, FormControl, Validators } from '@angular/forms';
 import { HeaderService } from '@app/core/services/header.service';
 import { UserSettingsService, MAX_DAILY_WORD_GOAL } from '@app/core/services/user-settings.service';
 import {
   BookStats, ChapterDayStat, ChapterStats, DailyStats,
   booksInRange, chaptersInRange, goalProgress, hourLabel, hourRangeLabel, hourTotals,
-  inRange, pace, friendlyDate, fullDate, pctChange, peakIndex, previousRange, rewriteRatio, totals, weekdayTotals,
+  chapterDailySeries, inRange, pace, friendlyDate, fullDate, pctChange, peakIndex, previousRange, rewriteRatio, totals, weekdayTotals,
 } from './writing-stats-calc';
 import {
   Chart,
@@ -445,6 +447,7 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
         @if (rangeChapters().length) {
           <div class="chapter-section">
             <h3 class="chapter-section-title">By Chapter</h3>
+            <p class="chapter-hint">Select a chapter to chart its words added and removed by day.</p>
             <div class="chapter-table" role="table" aria-label="Word counts by chapter">
               <div class="chapter-table-head" role="row">
                 <span role="columnheader" aria-label="Cover"></span>
@@ -455,7 +458,11 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
                 <span role="columnheader">Last edited</span>
               </div>
               @for (ch of rangeChapters(); track ch.chapterId) {
-                <div class="chapter-row" role="row">
+                <div class="chapter-row chapter-row--clickable" role="row" tabindex="0"
+                     [attr.aria-label]="ch.title + ': show words added and removed by day'"
+                     (click)="openChapterHistory(ch)"
+                     (keydown.enter)="openChapterHistory(ch)"
+                     (keydown.space)="$event.preventDefault(); openChapterHistory(ch)">
                   <span class="ch-thumb" role="cell">
                     @if (ch.thumbnailUrl) {
                       <img [src]="ch.thumbnailUrl" [alt]="ch.title" class="ch-thumb-img" />
@@ -466,7 +473,8 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
                     }
                   </span>
                   <span class="ch-title" role="cell" [title]="ch.title">
-                    <a [routerLink]="['/chapters', ch.chapterId, 'edit']" class="ch-link">{{ ch.title }}</a>
+                    <a [routerLink]="['/chapters', ch.chapterId, 'edit']" class="ch-link"
+                       (click)="$event.stopPropagation()" (keydown.enter)="$event.stopPropagation()">{{ ch.title }}</a>
                   </span>
                   <div class="ch-stats" role="presentation">
                     <span class="ch-added" role="cell">{{ fmtCount(ch.wordsAdded, '+') }}</span>
@@ -1353,6 +1361,22 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       &:hover { background: var(--mat-sys-surface-container); border-radius: 6px; }
     }
 
+    .chapter-row--clickable {
+      cursor: pointer;
+
+      &:focus-visible {
+        outline: 2px solid var(--mat-sys-primary);
+        outline-offset: -2px;
+        border-radius: 6px;
+      }
+    }
+
+    .chapter-hint {
+      margin: -4px 0 8px;
+      font-size: 0.75rem;
+      color: var(--mat-sys-on-surface-variant);
+    }
+
     .ch-title {
       overflow: hidden;
       text-overflow: ellipsis;
@@ -1628,6 +1652,22 @@ export class WritingStatsComponent implements OnInit, AfterViewInit, OnDestroy {
 
   rangeChapters = computed(() => chaptersInRange(this.filteredDaily(), this.allData()?.byChapter ?? []));
   rangeBooks = computed(() => booksInRange(this.rangeChapters(), this.allData()?.books ?? []));
+
+  private dialog = inject(MatDialog);
+
+  /** Opens a chart of one chapter's words added and removed per day over the selected range. */
+  openChapterHistory(ch: ChapterStats): void {
+    const range = this.rangeBounds();
+    if (!range) return;
+    const mode = this.activeMode();
+    const data: ChapterHistoryData = {
+      chapterId: ch.chapterId,
+      title: ch.title,
+      rangeLabel: mode === 'custom' ? `${fullDate(range[0])} – ${fullDate(range[1])}` : `Last ${mode} days`,
+      points: chapterDailySeries(this.allData()?.daily ?? [], ch.chapterId, range[0], range[1]),
+    };
+    this.dialog.open(ChapterHistoryDialog, { data, width: '720px', maxWidth: '95vw' });
+  }
 
   private chart?: Chart;
   private chartBuckets: PeriodBucket[] = [];

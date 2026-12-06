@@ -1,5 +1,5 @@
 import {
-  addDays, booksInRange, friendlyDate, fullDate, BookStats, chaptersInRange, ChapterStats, DailyStats, daysInclusive,
+  addDays, booksInRange, chapterDailySeries, friendlyDate, fullDate, BookStats, chaptersInRange, ChapterStats, DailyStats, daysInclusive,
   goalProgress, hourLabel, hourRangeLabel, hourTotals, inRange, pace, pctChange, peakIndex,
   previousRange, rewriteRatio, totals, weekdayTotals,
 } from './writing-stats-calc';
@@ -192,6 +192,21 @@ describe('writing-stats-calc', () => {
     it('fullDate spells the date out for tooltips', () => {
       expect(fullDate('2026-11-12', 'en-US')).toBe('Thursday, November 12, 2026');
       expect(fullDate('')).toBe('');
+    });
+  });
+  describe('chapterDailySeries', () => {
+    it('fills every day in range and sums only the chosen chapter', () => {
+      const daily = [
+        day('2026-11-01', 0, 0, { chapters: [ch('a', 100, 10), ch('b', 50)] }),
+        day('2026-11-03', 0, 0, { chapters: [ch('a', 20, 5)] }),
+        day('2026-11-05', 0, 0, { chapters: [ch('a', 999)] }),
+      ];
+      expect(chapterDailySeries(daily, 'a', '2026-11-01', '2026-11-04')).toEqual([
+        { date: '2026-11-01', added: 100, deleted: 10 },
+        { date: '2026-11-02', added: 0, deleted: 0 },
+        { date: '2026-11-03', added: 20, deleted: 5 },
+        { date: '2026-11-04', added: 0, deleted: 0 },
+      ]);
     });
   });
 });
