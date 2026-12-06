@@ -296,18 +296,39 @@ export interface ChapterDayPoint {
   deleted: number;
 }
 
-/** One point per day from start to end for a single chapter, with zeros on days it wasn't touched. */
-export function chapterDailySeries(daily: DailyStats[], chapterId: string, start: string, end: string): ChapterDayPoint[] {
+/** A chapter's words added and removed on one day, as the chapter history endpoint returns it. */
+export interface ChapterHistoryDay {
+  date: string;
+  wordsAdded: number;
+  wordsDeleted: number;
+}
+
+export type ChapterHistoryRange = '30' | '90' | '365' | 'all' | 'custom';
+
+/**
+ * First and last day to chart for a range. 'all' starts at the chapter's first
+ * recorded day (today when it has none); 'custom' uses the given bounds.
+ */
+export function chapterHistoryBounds(
+  range: ChapterHistoryRange, today: string, history: ChapterHistoryDay[], custom?: [string, string],
+): [string, string] {
+  if (range === 'custom' && custom) return custom;
+  if (range === 'all' || range === 'custom') {
+    const first = history.reduce<string | null>((min, d) => (min === null || d.date < min ? d.date : min), null);
+    return [first && first < today ? first : today, today];
+  }
+  return [addDays(today, -parseInt(range)), today];
+}
+
+/** One point per day from start to end, with zeros on days the chapter wasn't touched. */
+export function fillDailySeries(history: ChapterHistoryDay[], start: string, end: string): ChapterDayPoint[] {
   const byDate = new Map<string, ChapterDayPoint>();
-  for (const d of daily) {
+  for (const d of history) {
     if (d.date < start || d.date > end) continue;
-    for (const c of d.chapters) {
-      if (c.chapterId !== chapterId) continue;
-      const p = byDate.get(d.date) ?? { date: d.date, added: 0, deleted: 0 };
-      p.added += c.wordsAdded;
-      p.deleted += c.wordsDeleted;
-      byDate.set(d.date, p);
-    }
+    const p = byDate.get(d.date) ?? { date: d.date, added: 0, deleted: 0 };
+    p.added += d.wordsAdded;
+    p.deleted += d.wordsDeleted;
+    byDate.set(d.date, p);
   }
   const out: ChapterDayPoint[] = [];
   for (let ds = start; ds <= end; ds = addDays(ds, 1)) {

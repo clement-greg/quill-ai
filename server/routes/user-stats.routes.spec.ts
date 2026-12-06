@@ -164,6 +164,52 @@ describe('GET /api/user-stats/writing', () => {
   });
 });
 
+describe('GET /api/user-stats/writing/chapter/:chapterId', () => {
+  const getHistory = (id: string) =>
+    request(app).get(`/api/user-stats/writing/chapter/${id}?tz=UTC`).set('x-test-user', USER_A);
+
+  it('returns added and removed words per day across the whole history, oldest first', async () => {
+    fake.container('chapters').seed({ id: 'ch-h', title: 'H', createdAt: daysAgo(800), owner: USER_A });
+    fake.container('chapter-versions').seed(
+      version('ch-h', daysAgo(2), words(90)),
+      version('ch-h', daysAgo(700), words(100)),
+      version('ch-h', daysAgo(500), words(130)),
+      version('ch-h', daysAgo(1), words(90) + words(5, 'x')),
+      version('ch-other', daysAgo(1), words(999)),
+    );
+
+    const res = await getHistory('ch-h');
+    expect(res.status).toBe(200);
+    expect(res.body.daily.map((d: { wordsAdded: number; wordsDeleted: number }) => [d.wordsAdded, d.wordsDeleted]))
+      .toEqual([[100, 0], [30, 0], [0, 40], [5, 0]]);
+    expect(res.body.daily[0].date).toBe(daysAgo(700).slice(0, 10));
+  });
+
+  it('treats the first version of a chapter without createdAt as a baseline only', async () => {
+    fake.container('chapters').seed({ id: 'ch-u', title: 'U', owner: USER_A });
+    fake.container('chapter-versions').seed(
+      version('ch-u', daysAgo(10), words(3000)),
+      version('ch-u', daysAgo(9), words(3012)),
+    );
+
+    const res = await getHistory('ch-u');
+    expect(res.body.daily).toHaveLength(1);
+    expect(res.body.daily[0]).toMatchObject({ wordsAdded: 12, wordsDeleted: 0 });
+  });
+
+  it("does not return another user's versions or fact-check reports", async () => {
+    fake.container('chapters').seed({ id: 'ch-b', title: 'B', createdAt: daysAgo(30), owner: 'someone-else' });
+    fake.container('chapter-versions').seed(
+      version('ch-b', daysAgo(5), words(50), { owner: 'someone-else' }),
+      version('ch-b', daysAgo(4), '', { docType: 'fact-check-report', findings: [] }),
+    );
+
+    const res = await getHistory('ch-b');
+    expect(res.status).toBe(200);
+    expect(res.body.daily).toEqual([]);
+  });
+});
+
 describe('countSessions', () => {
   it('returns 0 for no saves and 1 for a single save', () => {
     expect(countSessions([])).toBe(0);

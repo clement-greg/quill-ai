@@ -51,6 +51,11 @@ export function countSessions(times: number[]): number {
   return sessions;
 }
 
+function resolveTz(rawTz: string | undefined): string {
+  if (!rawTz) return 'UTC';
+  try { Intl.DateTimeFormat(undefined, { timeZone: rawTz }); return rawTz; } catch { return 'UTC'; }
+}
+
 function toLocalHour(isoUtc: string, tz: string): number {
   const h = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hourCycle: 'h23' })
     .format(new Date(isoUtc));
@@ -70,11 +75,7 @@ function toLocalDateStr(isoUtc: string, tz: string): string {
 router.get('/writing', async (req: Request, res: Response): Promise<void> => {
   try {
     const days = Math.min(Math.max(parseInt(req.query['days'] as string) || 365, 1), 365);
-    const rawTz = req.query['tz'] as string | undefined;
-    let tz = 'UTC';
-    if (rawTz) {
-      try { Intl.DateTimeFormat(undefined, { timeZone: rawTz }); tz = rawTz; } catch { /* invalid, use UTC */ }
-    }
+    const tz = resolveTz(req.query['tz'] as string | undefined);
     const since = new Date();
     since.setDate(since.getDate() - days);
     const sinceIso = since.toISOString();
@@ -336,6 +337,65 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
   } catch (err) {
     console.error('[user-stats] Error computing writing stats:', err);
     res.status(500).json({ error: 'Failed to compute writing stats' });
+  }
+});
+
+// GET /api/user-stats/writing/chapter/:chapterId?tz=America/New_York
+// Words added and removed per local day over a chapter's whole version history.
+router.get('/writing/chapter/:chapterId', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const chapterId = req.params['chapterId'] as string;
+    const tz = resolveTz(req.query['tz'] as string | undefined);
+
+    const { resources } = await getContainer('chapter-versions').items
+      .query(withOwnerFilter(req, {
+        query:
+          'SELECT c.savedAt, c.content FROM c WHERE c.chapterId = @chapterId ' +
+          'AND (NOT IS_DEFINED(c.docType) OR c.docType = @docType)',
+        parameters: [
+          { name: '@chapterId', value: chapterId },
+          { name: '@docType', value: VERSION_DOC_TYPE },
+        ],
+      }), { partitionKey: chapterId })
+      .fetchAll();
+    const versions = (resources as { savedAt: string; content: string }[])
+      .sort((a, b) => a.savedAt.localeCompare(b.savedAt));
+
+    let createdAt: string | undefined;
+    if (versions.length) {
+      try {
+        const { resource } = await getContainer('chapters').item(chapterId, chapterId).read<{ createdAt?: string }>();
+        createdAt = resource?.createdAt;
+      } catch { /* missing chapter: treat as untracked */ }
+    }
+
+    // Same rule as /writing with the window opened all the way back: a chapter
+    // without createdAt predates tracking, so its first version is only a baseline.
+    const firstIsBaselineOnly = !createdAt;
+    const byDate = new Map<string, { added: number; deleted: number }>();
+    let prevTokens: string[] = [];
+    versions.forEach((version, i) => {
+      const currTokens = tokenize(version.content);
+      if (!(i === 0 && firstIsBaselineOnly)) {
+        const { added, removed } = wordDiff(prevTokens, currTokens);
+        if (added > 0 || removed > 0) {
+          const date = toLocalDateStr(version.savedAt, tz);
+          const b = byDate.get(date) ?? { added: 0, deleted: 0 };
+          b.added += added;
+          b.deleted += removed;
+          byDate.set(date, b);
+        }
+      }
+      prevTokens = currTokens;
+    });
+
+    const daily = [...byDate.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, b]) => ({ date, wordsAdded: b.added, wordsDeleted: b.deleted }));
+    res.json({ chapterId, daily });
+  } catch (err) {
+    console.error('[user-stats] Error computing chapter history:', err);
+    res.status(500).json({ error: 'Failed to compute chapter history' });
   }
 });
 
