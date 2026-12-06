@@ -28,7 +28,7 @@ function shortDate(ds: string): string {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-/** Labels and the Added / Removed bar series for a chapter's daily points. */
+/** Labels and the Added / Removed bar series for a chapter's daily points; removals are negative so they hang below the axis. */
 export function chapterHistoryChartData(points: ChapterDayPoint[]) {
   return {
     labels: points.map(p => shortDate(p.date)),
@@ -43,7 +43,7 @@ export function chapterHistoryChartData(points: ChapterDayPoint[]) {
       },
       {
         label: 'Removed',
-        data: points.map(p => p.deleted),
+        data: points.map(p => (p.deleted ? -p.deleted : 0)),
         backgroundColor: DELETED.fill,
         borderColor: DELETED.line,
         borderWidth: 1,
@@ -149,7 +149,7 @@ export class ChapterHistoryDialog implements AfterViewInit, OnDestroy {
           tooltip: {
             callbacks: {
               title: items => items.length ? fullDate(points[items[0].dataIndex].date) : '',
-              label: ctx => `${ctx.dataset.label}: ${(ctx.parsed.y as number).toLocaleString()} words`,
+              label: ctx => `${ctx.dataset.label}: ${Math.abs(ctx.parsed.y as number).toLocaleString()} words`,
               footer: items => {
                 if (!items.length) return '';
                 const p = points[items[0].dataIndex];
@@ -161,13 +161,19 @@ export class ChapterHistoryDialog implements AfterViewInit, OnDestroy {
         },
         scales: {
           x: {
+            stacked: true,
             ticks: { color: tick, maxRotation: 45, autoSkip: true, maxTicksLimit: Math.min(points.length, 15) },
             grid: { color: grid },
           },
           y: {
+            stacked: true,
             beginAtZero: true,
-            ticks: { color: tick, precision: 0, callback: v => Number(v).toLocaleString() },
-            grid: { color: grid },
+            ticks: {
+              color: tick,
+              precision: 0,
+              callback: v => (Number(v) < 0 ? '−' : '') + Math.abs(Number(v)).toLocaleString(),
+            },
+            grid: { color: c => (c.tick?.value === 0 ? tick : grid) },
           },
         },
       },
