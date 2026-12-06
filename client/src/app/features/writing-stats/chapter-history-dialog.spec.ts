@@ -30,12 +30,12 @@ describe('ChapterHistoryDialog', () => {
     return { fixture, close, el: fixture.nativeElement as HTMLElement };
   }
 
-  it('builds one Added and one Removed series with a label per day', () => {
+  it('builds an Added series above the axis and a Removed series below it', () => {
     const data = chapterHistoryChartData(points);
     expect(data.labels).toHaveLength(3);
     expect(data.datasets.map(d => d.label)).toEqual(['Added', 'Removed']);
     expect(data.datasets[0].data).toEqual([120, 0, 30]);
-    expect(data.datasets[1].data).toEqual([20, 0, 80]);
+    expect(data.datasets[1].data).toEqual([-20, 0, -80]);
   });
 
   it('shows the chapter title, range and totals', () => {
