@@ -518,6 +518,18 @@
                 (revealPassage)="revealChapterPassage($event)" />
             </mat-tab>
 
+            <!-- Tab 5: Photos attached to the chapter -->
+            <mat-tab>
+              <ng-template mat-tab-label>
+                <span class="entity-suggestion-tab-label">
+                  <mat-icon>photo_library</mat-icon>
+                </span>
+              </ng-template>
+              <app-chapter-photos-panel class="sidebar-tab-content"
+                [chapterId]="chapter()!.id"
+                [active]="sidebarTabIndex() === 5" />
+            </mat-tab>
+
             </mat-tab-group>
           </aside>
         </div>
@@ -583,6 +595,14 @@
                 <span class="mobile-tab-badge" aria-hidden="true">{{ factCheckOpenCount() }}</span>
               }
             </span>
+          </button>
+          <button mat-icon-button class="mobile-tab-btn"
+                  [class.mobile-tab-btn--active]="mobileSidebarOpen() && sidebarTabIndex() === 5"
+                  (click)="activateSidebarTab(5)"
+                  role="tab"
+                  [attr.aria-selected]="mobileSidebarOpen() && sidebarTabIndex() === 5"
+                  aria-label="Photos">
+            <mat-icon>photo_library</mat-icon>
           </button>
         </div>
 

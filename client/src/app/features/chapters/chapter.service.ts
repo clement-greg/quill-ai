@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, tap } from 'rxjs';
-import { Chapter } from '@shared/models/chapter.model';
+import { Observable, map, tap } from 'rxjs';
+import { Chapter, ChapterPhoto } from '@shared/models/chapter.model';
 import { ContentFilterWarning } from '@shared/models/chapter-chunk.model';
 import { WritingStatsCacheService } from '@app/features/writing-stats/writing-stats-cache.service';
 import { DialogueTaggingService } from './dialogue-tagging.service';
@@ -70,6 +70,24 @@ export class ChapterService {
     const formData = new FormData();
     formData.append('file', file);
     return this.http.post<{ url: string; thumbnailUrl: string }>('/api/upload', formData);
+  }
+
+  /** The reference photos attached to a chapter. */
+  getPhotos(chapterId: string): Observable<ChapterPhoto[]> {
+    return this.http.get<{ photos: ChapterPhoto[] }>(`${this.apiUrl}/${chapterId}/photos`)
+      .pipe(map(r => r.photos));
+  }
+
+  /** Attaches already-uploaded photos to a chapter; answers the full list. */
+  addPhotos(chapterId: string, photos: ChapterPhoto[]): Observable<ChapterPhoto[]> {
+    return this.http.post<{ photos: ChapterPhoto[] }>(`${this.apiUrl}/${chapterId}/photos`, { photos })
+      .pipe(map(r => r.photos));
+  }
+
+  /** Removes one photo from a chapter (and its stored files); answers the full list. */
+  removePhoto(chapterId: string, url: string): Observable<ChapterPhoto[]> {
+    return this.http.delete<{ photos: ChapterPhoto[] }>(`${this.apiUrl}/${chapterId}/photos`, { params: { url } })
+      .pipe(map(r => r.photos));
   }
 
   /** Generates a chapter image from a text prompt. */

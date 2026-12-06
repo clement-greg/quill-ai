@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { getContainer } from '../services/cosmos';
 import { reindexChapterChunks, deleteChapterChunks } from '../services/chapter-chunks';
 import { refreshChapterSummary } from '../services/chapter-summary';
-import { Chapter } from '../../shared/models/chapter.model';
+import { Chapter, ChapterPhoto } from '../../shared/models/chapter.model';
 import { ContentFilterWarning } from '../../shared/models/chapter-chunk.model';
 import { Book } from '../../shared/models/book.model';
 import { Series } from '../../shared/models/series.model';
@@ -11,6 +11,7 @@ import { ChapterDialogue } from '../../shared/models/dialogue.model';
 import { withOwnerFilter, readOwnedItem, readAccessibleItem } from '../middleware/owner-guard';
 import { attributeDialogue, pruneDialogue, readPending } from '../services/dialogue-speakers';
 import { modelFor } from '../services/ai-models';
+import { deleteBlob } from '../services/storage';
 
 const router = Router();
 const container = getContainer('chapters');
@@ -157,6 +158,9 @@ router.put('/:id', async (req: Request, res: Response) => {
     const { resource: stored } = await container.item(id, id).read<Chapter>();
     if (stored?.dialogue) chapter.dialogue = stored.dialogue;
     else delete chapter.dialogue;
+    // Photos are managed through the /:id/photos endpoints, likewise.
+    if (stored?.photos) chapter.photos = stored.photos;
+    else delete chapter.photos;
     const { resource } = await container.item(id, id).replace<Chapter>(chapter);
     let contentWarnings: ContentFilterWarning[] = [];
     if (resource) {
@@ -274,6 +278,98 @@ router.patch('/:id/dialogue', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('Error setting dialogue speaker:', err);
     res.status(500).json({ error: 'Failed to set the speaker' });
+  }
+});
+
+/** Reads a chapter the caller can reach, or null (answer 404). */
+async function readAccessibleChapter(id: string, req: Request): Promise<Chapter | null> {
+  const { resource: chapter } = await container.item(id, id).read<Chapter>();
+  if (!chapter || !(await canAccessBook(chapter.bookId, req))) return null;
+  return chapter;
+}
+
+/** The valid `{ url, thumbnailUrl }` entries of a request body's photo list, or null. */
+function readPhotoList(value: unknown): ChapterPhoto[] | null {
+  if (!Array.isArray(value) || !value.length) return null;
+  const photos: ChapterPhoto[] = [];
+  for (const p of value) {
+    const { url, thumbnailUrl } = (p ?? {}) as { url?: unknown; thumbnailUrl?: unknown };
+    if (typeof url !== 'string' || !url || typeof thumbnailUrl !== 'string' || !thumbnailUrl) return null;
+    photos.push({ url, thumbnailUrl });
+  }
+  return photos;
+}
+
+// GET the chapter's photos — { photos }
+router.get('/:id/photos', async (req: Request, res: Response) => {
+  try {
+    const chapter = await readAccessibleChapter(req.params['id'] as string, req);
+    if (!chapter) {
+      res.status(404).json({ error: 'Chapter not found' });
+      return;
+    }
+    res.json({ photos: chapter.photos ?? [] });
+  } catch (err) {
+    console.error('Error fetching chapter photos:', err);
+    res.status(500).json({ error: 'Failed to fetch chapter photos' });
+  }
+});
+
+// POST attach uploaded photos — { photos: [{ url, thumbnailUrl }] }. Answers { photos }.
+router.post('/:id/photos', async (req: Request, res: Response) => {
+  try {
+    const id = req.params['id'] as string;
+    const added = readPhotoList((req.body ?? {}).photos);
+    if (!added) {
+      res.status(400).json({ error: 'photos must be a list of { url, thumbnailUrl }' });
+      return;
+    }
+    const chapter = await readAccessibleChapter(id, req);
+    if (!chapter) {
+      res.status(404).json({ error: 'Chapter not found' });
+      return;
+    }
+    const known = new Set((chapter.photos ?? []).map(p => p.url));
+    const photos = [...(chapter.photos ?? []), ...added.filter(p => !known.has(p.url))];
+    await container.item(id, id).replace<Chapter>({
+      ...chapter, photos, modifiedBy: req.user!.email, modifiedAt: new Date().toISOString(),
+    });
+    res.json({ photos });
+  } catch (err) {
+    console.error('Error adding chapter photos:', err);
+    res.status(500).json({ error: 'Failed to add photos' });
+  }
+});
+
+// DELETE remove one photo — ?url=<photo url>. Answers { photos }.
+router.delete('/:id/photos', async (req: Request, res: Response) => {
+  try {
+    const id = req.params['id'] as string;
+    const url = req.query['url'];
+    if (typeof url !== 'string' || !url) {
+      res.status(400).json({ error: 'url is required' });
+      return;
+    }
+    const chapter = await readAccessibleChapter(id, req);
+    if (!chapter) {
+      res.status(404).json({ error: 'Chapter not found' });
+      return;
+    }
+    const photo = (chapter.photos ?? []).find(p => p.url === url);
+    if (!photo) {
+      res.json({ photos: chapter.photos ?? [] });
+      return;
+    }
+    const photos = (chapter.photos ?? []).filter(p => p !== photo);
+    await container.item(id, id).replace<Chapter>({
+      ...chapter, photos, modifiedBy: req.user!.email, modifiedAt: new Date().toISOString(),
+    });
+    const blobName = (u: string) => new URL(u).pathname.split('/').pop()!;
+    await Promise.allSettled([deleteBlob(blobName(photo.url)), deleteBlob(blobName(photo.thumbnailUrl))]);
+    res.json({ photos });
+  } catch (err) {
+    console.error('Error removing chapter photo:', err);
+    res.status(500).json({ error: 'Failed to remove photo' });
   }
 });
 

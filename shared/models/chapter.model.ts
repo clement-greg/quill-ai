@@ -43,6 +43,13 @@ export function noteAnchorExcerpt(paragraph: string | undefined, max = 120): str
 }
 
 import { AuditedRecord } from './audited-record';
+
+/** A reference photo the author has attached to a chapter. */
+export interface ChapterPhoto {
+    url: string;
+    thumbnailUrl: string;
+}
+
 import { ChapterDialogue } from './dialogue.model';
 
 export interface Chapter extends AuditedRecord {
@@ -71,6 +78,9 @@ export interface Chapter extends AuditedRecord {
     /** Who speaks each line of dialogue, for character voices in read-aloud.
      *  Written by POST /:id/dialogue after a save; a PUT keeps the stored value. */
     dialogue?: ChapterDialogue;
+    /** Reference photos attached to the chapter. Managed through the
+     *  /:id/photos endpoints; a PUT keeps the stored value. */
+    photos?: ChapterPhoto[];
 }
 
 export interface ChapterVersion {
