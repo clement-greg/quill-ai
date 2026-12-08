@@ -414,6 +414,50 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
+}
+
+.rte-popup-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.rte-popup-photo {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 4px;
+  overflow: hidden;
+  flex-shrink: 0;
+  cursor: pointer;
+  background: var(--mat-sys-surface-container, #eee);
+  outline-offset: 2px;
+
+  img, video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    pointer-events: none;
+    transition: transform 0.15s;
+  }
+
+  &:hover img, &:hover video { transform: scale(1.08); }
+  &:focus-visible { outline: 2px solid var(--mat-sys-primary, #00695c); }
+}
+
+.rte-popup-photo-more {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 500;
 }
 
 .rte-popup-name { font-size: 0.9rem; font-weight: 500; }
