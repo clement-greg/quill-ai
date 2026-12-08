@@ -432,6 +432,8 @@
   overflow: hidden;
   flex-shrink: 0;
   cursor: pointer;
+  padding: 0;
+  border: none;
   background: var(--mat-sys-surface-container, #eee);
   outline-offset: 2px;
 

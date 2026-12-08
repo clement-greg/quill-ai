@@ -356,13 +356,12 @@
         <span class="rte-popup-bio">{{ hoveredEntity()!.biography }}</span>
       }
       @if (hoveredEntityPhotos().length > 0) {
-        <div class="rte-popup-photos" role="list" aria-label="Photos">
+        <div class="rte-popup-photos" role="group" aria-label="Photos">
           @for (photo of hoveredEntityPhotos().slice(0, popupPhotoLimit); track photo.url; let i = $index; let last = $last) {
             @let overflow = last ? hoveredEntityPhotos().length - popupPhotoLimit : 0;
-            <a class="rte-popup-photo" role="listitem"
-              [routerLink]="['/gallery']"
-              [queryParams]="{ entity: hoveredEntity()!.id, photo: photo.url }"
-              [attr.aria-label]="overflow > 0 ? 'Open photo gallery, ' + overflow + ' more photos' : (photo.caption || 'Open photo in gallery')"
+            <button type="button" class="rte-popup-photo"
+              (click)="openEntityPhoto(i)"
+              [attr.aria-label]="overflow > 0 ? 'View photos, ' + overflow + ' more' : (photo.caption || 'View photo')"
               [matTooltip]="overflow > 0 ? '' : (photo.caption || '')">
               @if (isVideo(photo.url)) {
                 <video [src]="proxyUrl(photo.url) + '#t=0.1'" preload="metadata" muted playsinline aria-hidden="true"></video>
@@ -372,7 +371,7 @@
               @if (overflow > 0) {
                 <span class="rte-popup-photo-more">+{{ overflow }}</span>
               }
-            </a>
+            </button>
           }
         </div>
       }

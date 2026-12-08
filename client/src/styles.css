@@ -252,3 +252,15 @@ body.resizing-col, body.resizing-col * {
     flex: 1;
   }
 }
+
+/* Photo lightbox (photo-lightbox-dialog.ts): full screen, no card. */
+.photo-lightbox-backdrop {
+  background: rgba(0, 0, 0, 0.88);
+}
+
+.photo-lightbox-panel .mat-mdc-dialog-surface {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: hidden;
+}
