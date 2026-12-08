@@ -71,11 +71,19 @@ function toLocalDateStr(isoUtc: string, tz: string): string {
   }).format(new Date(isoUtc));
 }
 
-// GET /api/user-stats/writing?days=365&tz=America/New_York
+/** Parses a comma-separated `bookIds` query value; null when absent (no filter). */
+export function parseBookIds(raw: unknown): Set<string> | null {
+  if (typeof raw !== 'string') return null;
+  return new Set(raw.split(',').map(s => s.trim()).filter(Boolean));
+}
+
+// GET /api/user-stats/writing?days=365&tz=America/New_York[&bookIds=a,b]
+// With bookIds, only chapters in those books count toward any stat.
 router.get('/writing', async (req: Request, res: Response): Promise<void> => {
   try {
     const days = Math.min(Math.max(parseInt(req.query['days'] as string) || 365, 1), 365);
     const tz = resolveTz(req.query['tz'] as string | undefined);
+    const bookFilter = parseBookIds(req.query['bookIds']);
     const since = new Date();
     since.setDate(since.getDate() - days);
     const sinceIso = since.toISOString();
@@ -117,7 +125,7 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
 
     // Fetch chapter metadata in parallel (chapters partition key = /id → efficient point reads)
     const chaptersContainer = getContainer('chapters');
-    const chapterIds = [...byChapter.keys()];
+    let chapterIds = [...byChapter.keys()];
 
     interface ChapterMeta { title: string; thumbnailUrl: string | null; createdAt?: string; bookId?: string }
     const chapterMetaMap = new Map<string, ChapterMeta>();
@@ -148,6 +156,18 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
         }
       }),
     );
+
+    // Book filter: drop chapters outside the chosen books before any counting.
+    let versionsSaved = resources.length;
+    if (bookFilter) {
+      chapterIds = chapterIds.filter(id => {
+        const bookId = chapterMetaMap.get(id)?.bookId;
+        return !!bookId && bookFilter.has(bookId);
+      });
+      const kept = new Set(chapterIds);
+      for (const id of [...byChapter.keys()]) if (!kept.has(id)) byChapter.delete(id);
+      versionsSaved = chapterIds.reduce((n, id) => n + byChapter.get(id)!.length, 0);
+    }
 
     await Promise.all(
       chapterIds.map(async (id) => {
@@ -330,7 +350,7 @@ router.get('/writing', async (req: Request, res: Response): Promise<void> => {
         totalDeleted,
         netWords: totalAdded - totalDeleted,
         activeDays,
-        totalVersionsSaved: resources.length,
+        totalVersionsSaved: versionsSaved,
         currentStreak: streak,
       },
     });

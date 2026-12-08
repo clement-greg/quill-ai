@@ -30,6 +30,36 @@ beforeEach(() => {
 });
 
 describe('GET /api/user-stats/writing', () => {
+  it('counts only chapters in the books named by bookIds', async () => {
+    fake.container('chapters').seed(
+      { id: 'ch-a', title: 'A', bookId: 'book-1', createdAt: daysAgo(400), owner: USER_A },
+      { id: 'ch-b', title: 'B', bookId: 'book-2', createdAt: daysAgo(400), owner: USER_A },
+    );
+    fake.container('chapter-versions').seed(
+      version('ch-a', daysAgo(100), words(100)),
+      version('ch-a', daysAgo(5), words(110)),
+      version('ch-b', daysAgo(100), words(100)),
+      version('ch-b', daysAgo(4), words(150)),
+    );
+
+    const all = await getStats();
+    expect(all.body.summary.totalAdded).toBe(60);
+
+    const res = await request(app)
+      .get('/api/user-stats/writing?days=30&tz=UTC&bookIds=book-2')
+      .set('x-test-user', USER_A);
+    expect(res.status).toBe(200);
+    expect(res.body.summary.totalAdded).toBe(50);
+    expect(res.body.summary.totalVersionsSaved).toBe(1);
+    expect(res.body.byChapter.map((c: { chapterId: string }) => c.chapterId)).toEqual(['ch-b']);
+
+    const none = await request(app)
+      .get('/api/user-stats/writing?days=30&tz=UTC&bookIds=')
+      .set('x-test-user', USER_A);
+    expect(none.body.summary.totalAdded).toBe(0);
+    expect(none.body.daily).toHaveLength(0);
+  });
+
   it('diffs the first in-window version against the last version before the window, however old', async () => {
     fake.container('chapters').seed({ id: 'ch-old', title: 'Old', createdAt: daysAgo(400), owner: USER_A });
     fake.container('chapter-versions').seed(

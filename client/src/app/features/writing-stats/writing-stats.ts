@@ -8,6 +8,16 @@ import { RouterLink } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { MatMenuModule } from '@angular/material/menu';
+import { Subscription, forkJoin, of } from 'rxjs';
+import { catchError } from 'rxjs/operators';
+import { Book } from '@shared/models/book.model';
+import { Series } from '@shared/models/series.model';
+import { BookService } from '@app/features/books/book.service';
+import { SeriesService } from '@app/features/series/series.service';
+import {
+  StatsFilter, filterBookIds, loadStatsFilter, saveStatsFilter, sortBooks, validateStatsFilter,
+} from './writing-stats-filter';
 import { MatDialog } from '@angular/material/dialog';
 import { ChapterHistoryDialog, ChapterHistoryData } from './chapter-history-dialog';
 import { ReactiveFormsModule, FormControl, Validators } from '@angular/forms';
@@ -80,7 +90,7 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 @Component({
   selector: 'app-writing-stats',
-  imports: [DecimalPipe, RouterLink, ReactiveFormsModule, MatButtonModule, MatIconModule],
+  imports: [DecimalPipe, RouterLink, ReactiveFormsModule, MatButtonModule, MatIconModule, MatMenuModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'writing-stats-host',
@@ -115,6 +125,41 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
             {{ customRangeLabel() }}
           </button>
         </div>
+
+        <div class="scope-row" role="group" aria-label="Filter by series and book">
+          <button mat-stroked-button [class.active]="!!filter().seriesId" [matMenuTriggerFor]="seriesMenu"
+                  [disabled]="!listsLoaded()" [attr.aria-label]="'Series: ' + seriesLabel()">
+            <mat-icon>collections_bookmark</mat-icon>
+            <span class="scope-label">{{ seriesLabel() }}</span>
+            <mat-icon class="scope-caret" iconPositionEnd>arrow_drop_down</mat-icon>
+          </button>
+          <button mat-stroked-button [class.active]="!!filter().bookId" [matMenuTriggerFor]="bookMenu"
+                  [disabled]="!listsLoaded()" [attr.aria-label]="'Book: ' + bookLabel()">
+            <mat-icon>menu_book</mat-icon>
+            <span class="scope-label">{{ bookLabel() }}</span>
+            <mat-icon class="scope-caret" iconPositionEnd>arrow_drop_down</mat-icon>
+          </button>
+        </div>
+        <mat-menu #seriesMenu="matMenu">
+          <button mat-menu-item (click)="setSeries(null)">
+            <mat-icon>{{ filter().seriesId ? '' : 'check' }}</mat-icon>All series
+          </button>
+          @for (s of seriesList(); track s.id) {
+            <button mat-menu-item (click)="setSeries(s.id)">
+              <mat-icon>{{ filter().seriesId === s.id ? 'check' : '' }}</mat-icon>{{ s.title || 'Untitled Series' }}
+            </button>
+          }
+        </mat-menu>
+        <mat-menu #bookMenu="matMenu">
+          <button mat-menu-item (click)="setBook(null)">
+            <mat-icon>{{ filter().bookId ? '' : 'check' }}</mat-icon>{{ filter().seriesId ? 'All books in series' : 'All books' }}
+          </button>
+          @for (b of menuBooks(); track b.id) {
+            <button mat-menu-item (click)="setBook(b.id)">
+              <mat-icon>{{ filter().bookId === b.id ? 'check' : '' }}</mat-icon>{{ b.title || 'Untitled Book' }}
+            </button>
+          }
+        </mat-menu>
 
         @if (showPicker()) {
           <div class="rp-backdrop" (click)="cancelPicker()" aria-hidden="true"></div>
@@ -562,6 +607,44 @@ const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     .range-controls {
       position: relative;
       margin-bottom: 28px;
+    }
+
+    .scope-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+
+      button {
+        max-width: 100%;
+      }
+
+      button.active {
+        background: var(--mat-sys-primary-container);
+        color: var(--mat-sys-on-primary-container);
+        border-color: var(--mat-sys-primary);
+      }
+
+      mat-icon {
+        font-size: 18px;
+        width: 18px;
+        height: 18px;
+        margin-right: 4px;
+        vertical-align: middle;
+      }
+
+      .scope-caret {
+        margin: 0 -4px 0 2px;
+      }
+
+      .scope-label {
+        display: inline-block;
+        max-width: 220px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        vertical-align: middle;
+      }
     }
 
     .range-row {
@@ -1458,6 +1541,8 @@ export class WritingStatsComponent implements OnInit, AfterViewInit, OnDestroy {
   private header = inject(HeaderService);
   private zone = inject(NgZone);
   readonly userSettings = inject(UserSettingsService);
+  private seriesService = inject(SeriesService);
+  private bookService = inject(BookService);
 
   @ViewChild('chartCanvas') private chartCanvas!: ElementRef<HTMLCanvasElement>;
 
@@ -1481,6 +1566,25 @@ export class WritingStatsComponent implements OnInit, AfterViewInit, OnDestroy {
   customEnd = signal<string | null>(null);
   selectedDay = signal<DayBreakdown | null>(null);
   private viewReady = signal(false);
+
+  // ── Series / book filter (remembered between visits) ────
+  filter = signal<StatsFilter>(loadStatsFilter());
+  seriesList = signal<Series[]>([]);
+  bookList = signal<Book[]>([]);
+  listsLoaded = signal(false);
+  menuBooks = computed(() => {
+    const seriesId = this.filter().seriesId;
+    return seriesId ? this.bookList().filter(b => b.seriesId === seriesId) : this.bookList();
+  });
+  seriesLabel = computed(() => {
+    const id = this.filter().seriesId;
+    return id ? (this.seriesList().find(s => s.id === id)?.title || 'Untitled Series') : 'All series';
+  });
+  bookLabel = computed(() => {
+    const id = this.filter().bookId;
+    return id ? (this.bookList().find(b => b.id === id)?.title || 'Untitled Book') : 'All books';
+  });
+  private dataSub?: Subscription;
 
   // ── Picker state ─────────────────────────────────────────
   showPicker = signal(false);
@@ -1688,10 +1792,11 @@ export class WritingStatsComponent implements OnInit, AfterViewInit, OnDestroy {
 
   ngAfterViewInit(): void {
     this.viewReady.set(true);
-    this.loadData();
+    this.loadFilterLists();
   }
 
   ngOnDestroy(): void {
+    this.dataSub?.unsubscribe();
     this.chart?.destroy();
     this.header.clear();
   }
@@ -1904,8 +2009,50 @@ export class WritingStatsComponent implements OnInit, AfterViewInit, OnDestroy {
 
   // ── Data loading ─────────────────────────────────────────
 
+  /** Loads the series and books for the filter menus, then the stats for the remembered filter. */
+  private loadFilterLists(): void {
+    forkJoin({
+      series: this.seriesService.getAll().pipe(catchError(() => of(null))),
+      books: this.bookService.getAll().pipe(catchError(() => of(null))),
+    }).subscribe(({ series, books }) => {
+      if (series && books) {
+        this.seriesList.set([...series].sort((a, b) => (a.title ?? '').localeCompare(b.title ?? '')));
+        this.bookList.set(sortBooks(books));
+        this.listsLoaded.set(true);
+        this.applyFilter(validateStatsFilter(this.filter(), series, books));
+      } else {
+        // Without the lists a remembered filter can't be resolved; show everything.
+        this.filter.set({ seriesId: null, bookId: null });
+        this.loadData();
+      }
+    });
+  }
+
+  setSeries(seriesId: string | null): void {
+    if (seriesId === this.filter().seriesId && !this.filter().bookId) return;
+    this.applyFilter({ seriesId, bookId: null });
+  }
+
+  setBook(bookId: string | null): void {
+    if (bookId === this.filter().bookId) return;
+    const book = bookId ? this.bookList().find(b => b.id === bookId) : undefined;
+    this.applyFilter({ seriesId: book ? book.seriesId ?? null : this.filter().seriesId, bookId: book ? book.id : null });
+  }
+
+  private applyFilter(filter: StatsFilter): void {
+    this.filter.set(filter);
+    saveStatsFilter(filter);
+    this.selectedDay.set(null);
+    this.loadData();
+  }
+
   private loadData(): void {
-    this.http.get<StatsResponse>(`/api/user-stats/writing?days=365&tz=${encodeURIComponent(localTz)}`).subscribe({
+    const bookIds = filterBookIds(this.filter(), this.bookList());
+    const bookParam = bookIds ? `&bookIds=${encodeURIComponent(bookIds.join(','))}` : '';
+    this.loading.set(true);
+    this.errorMsg.set(null);
+    this.dataSub?.unsubscribe();
+    this.dataSub = this.http.get<StatsResponse>(`/api/user-stats/writing?days=365&tz=${encodeURIComponent(localTz)}${bookParam}`).subscribe({
       next: (data) => {
         this.allData.set(data);
         this.loading.set(false);
