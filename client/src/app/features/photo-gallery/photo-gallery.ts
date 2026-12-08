@@ -6,7 +6,6 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { ActivatedRoute } from '@angular/router';
 import { forkJoin, Subscription } from 'rxjs';
 import { Entity, EntityPhoto, isVideoUrl } from '@shared/models/entity.model';
 import { Series } from '@shared/models/series.model';
@@ -43,7 +42,6 @@ export class PhotoGalleryComponent implements OnInit, OnDestroy {
   private headerService = inject(HeaderService);
   private seriesContext = inject(SeriesContextService);
   private settingsService = inject(UserSettingsService);
-  private route = inject(ActivatedRoute);
 
   loading = signal(false);
   allSeries = signal<Series[]>([]);
@@ -133,29 +131,10 @@ export class PhotoGalleryComponent implements OnInit, OnDestroy {
           this.selectedSeriesId.set(contextId);
         }
 
-        this.applyDeepLink();
         this.loading.set(false);
       },
       error: () => this.loading.set(false),
     });
-  }
-
-  /**
-   * `?entity=<id>&photo=<url>` (from the editor's entity popup) narrows the
-   * gallery to that entity and opens the lightbox on the photo, if it's shown.
-   */
-  private applyDeepLink(): void {
-    const params = this.route.snapshot.queryParamMap;
-    const entityId = params.get('entity');
-    if (!entityId) return;
-    const entity = this.allEntities().find(e => e.id === entityId);
-    if (!entity) return;
-    this.selectedSeriesId.set(entity.seriesId);
-    this.selectedEntityIds.set([entity.id]);
-    const photoUrl = params.get('photo');
-    if (!photoUrl) return;
-    const index = this.galleryPhotos().findIndex(p => p.photo.url === photoUrl);
-    if (index >= 0) this.openLightbox(index);
   }
 
   onSeriesChange(seriesId: string | null): void {

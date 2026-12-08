@@ -8,6 +8,8 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatDialog } from '@angular/material/dialog';
+import { openPhotoLightbox } from '@app/shared/photo-lightbox/photo-lightbox-dialog';
 import { Entity, EntityReference, isVideoUrl } from '@shared/models/entity.model';
 import { ChapterEditProposal, EntityLinkGroup } from '@shared/models/chat-session.model';
 import { ChapterNoteAnchor } from '@shared/models/chapter.model';
@@ -305,6 +307,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   private lastEjectedSpanTextLength = 0;
 
   private entityService = inject(EntityService);
+  private dialog = inject(MatDialog);
   private grammarService = inject(GrammarCheckService);
   private userSettings = inject(UserSettingsService);
 
@@ -2183,6 +2186,17 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   }
   onPopupMouseEnter(): void { if (this.popupHideTimer) { clearTimeout(this.popupHideTimer); this.popupHideTimer = null; } }
   onPopupMouseLeave(): void { this.scheduleHidePopup(); }
+
+  /** Opens the hovered entity's photos in a lightbox over the editor, on the one clicked. */
+  openEntityPhoto(index: number): void {
+    const entity = this.hoveredEntity();
+    if (!entity) return;
+    const photos = this.hoveredEntityPhotos();
+    if (photos.length === 0) return;
+    if (this.popupHideTimer) { clearTimeout(this.popupHideTimer); this.popupHideTimer = null; }
+    this.hoveredEntity.set(null);
+    openPhotoLightbox(this.dialog, { title: entity.name, photos, index });
+  }
 
   private scheduleHidePopup(): void {
     if (this.popupHideTimer) clearTimeout(this.popupHideTimer);
