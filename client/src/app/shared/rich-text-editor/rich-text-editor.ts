@@ -176,6 +176,12 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   hoveredEntity = signal<Entity | null>(null);
   popupTop = signal(0);
   popupLeft = signal(0);
+  /** How many photo thumbnails the hover popup shows before a "+N" overflow tile. */
+  readonly popupPhotoLimit = 6;
+  /** The hovered entity's photos and videos, hidden ones left out. */
+  hoveredEntityPhotos = computed(() =>
+    (this.hoveredEntity()?.photos ?? []).filter(p => !p.hidden),
+  );
   private popupHideTimer: ReturnType<typeof setTimeout> | null = null;
   private popupShowTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -3008,6 +3014,8 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   }
 
   // ── Entity reference helpers ─────────────────────────────────────────────
+
+  isVideo(url: string | undefined): boolean { return isVideoUrl(url); }
 
   proxyUrl(azureUrl: string | undefined): string | null {
     if (!azureUrl) return null;
