@@ -36,24 +36,42 @@ enum SessionStore {
     }
 
     static func save(_ token: String?) {
-        // Without an access group this removes the item from every group the app
+        // Without an access group this matches the item in every group the app
         // can reach, including the pre-sharing copy.
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(base as CFDictionary)
-        guard let token, let data = token.data(using: .utf8) else { return }
-        var add = base
-        add[kSecValueData as String] = data
+        guard let token, let data = token.data(using: .utf8) else {
+            SecItemDelete(base as CFDictionary)
+            return
+        }
         // Readable after the first unlock since boot, so Siri and widgets work while the phone is locked.
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        // Replace the token in place: deleting then adding left a moment with no
+        // token, and the read-aloud player or a widget reading then saw "not signed in".
+        var match = base
+        if let accessGroup { match[kSecAttrAccessGroup as String] = accessGroup }
+        if SecItemUpdate(match as CFDictionary, attributes as CFDictionary) == errSecSuccess { return }
+
+        // First save in this group: drop any pre-sharing copy, then add.
+        SecItemDelete(base as CFDictionary)
+        let add = base.merging(attributes) { $1 }
         if let accessGroup {
             var shared = add
             shared[kSecAttrAccessGroup as String] = accessGroup
             if SecItemAdd(shared as CFDictionary, nil) == errSecSuccess { return }
         }
         SecItemAdd(add as CFDictionary, nil)
+    }
+
+    /// Clears the token only if it is still `token`: the server refused that one,
+    /// but the web app may have stored a newer one while the request was out.
+    static func clear(ifStill token: String) {
+        if refreshToken == token { save(nil) }
     }
 }

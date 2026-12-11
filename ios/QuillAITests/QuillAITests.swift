@@ -26,14 +26,59 @@ final class SiriCommandTests: XCTestCase {
 
     func testSignedOutAskExplainsWhatToDo() async throws {
         let saved = SessionStore.refreshToken
-        defer { SessionStore.save(saved) }
+        let webApp = await MainActor.run { QuillAPI.sessionFromWebApp }
+        defer {
+            SessionStore.save(saved)
+            Task { @MainActor in QuillAPI.sessionFromWebApp = webApp }
+        }
         SessionStore.save(nil)
+        await MainActor.run { QuillAPI.sessionFromWebApp = nil }
 
         do {
             _ = try await QuillAPI.ask("hello")
             XCTFail("Expected notSignedIn")
         } catch QuillAPIError.notSignedIn {
             // expected
+        }
+    }
+
+    func testSavingReplacesTheTokenInPlace() {
+        let saved = SessionStore.refreshToken
+        defer { SessionStore.save(saved) }
+        SessionStore.save("first")
+        SessionStore.save("second")
+        XCTAssertEqual(SessionStore.refreshToken, "second")
+        SessionStore.save(nil)
+        XCTAssertNil(SessionStore.refreshToken)
+    }
+
+    func testRefusedTokenDoesNotClearANewerOne() {
+        let saved = SessionStore.refreshToken
+        defer { SessionStore.save(saved) }
+        SessionStore.save("newer")
+        SessionStore.clear(ifStill: "older")
+        XCTAssertEqual(SessionStore.refreshToken, "newer")
+        SessionStore.clear(ifStill: "newer")
+        XCTAssertNil(SessionStore.refreshToken)
+    }
+
+    func testFallsBackToTheWebAppsSession() async throws {
+        let saved = SessionStore.refreshToken
+        let webApp = await MainActor.run { QuillAPI.sessionFromWebApp }
+        defer {
+            SessionStore.save(saved)
+            Task { @MainActor in QuillAPI.sessionFromWebApp = webApp }
+        }
+        SessionStore.save(nil)
+        var asked = false
+        await MainActor.run {
+            QuillAPI.sessionFromWebApp = { @MainActor in asked = true; return nil }
+        }
+        do {
+            _ = try await QuillAPI.ask("hello")
+            XCTFail("Expected notSignedIn")
+        } catch QuillAPIError.notSignedIn {
+            XCTAssertTrue(asked, "Should ask the web app before giving up")
         }
     }
 

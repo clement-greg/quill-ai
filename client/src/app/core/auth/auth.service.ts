@@ -28,6 +28,7 @@ declare const google: {
 };
 
 const TOKEN_KEY = 'app_auth_token';
+// The iOS app also reads this key (WebView.webAppRefreshToken) when its Keychain copy fails.
 const REFRESH_KEY = 'app_refresh_token';
 const USER_KEY = 'google_user';
 const COOKIE_NAME = 'quill_auth';
