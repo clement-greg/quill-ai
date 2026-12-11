@@ -232,6 +232,23 @@ describe('PATCH /:id/photos/replace', () => {
     expect(deleteBlob.mock.calls.map(c => c[0]).sort()).toEqual(['x-thumb.png', 'x.png']);
   });
 
+  it('repoints timeline events that showed the old photo', async () => {
+    fake.container('timeline-events').seed(
+      { id: 't1', entityId: 'e-a', owner: USER_A, name: 'Uses it', photo: { url: 'https://blob/x.png', thumbnailUrl: 'https://blob/x-thumb.png' } },
+      { id: 't2', entityId: 'e-a', owner: USER_A, name: 'Other', photo: { url: 'https://blob/z.png', thumbnailUrl: 'https://blob/z-thumb.png' } },
+      { id: 't3', entityId: 'e-a', owner: USER_A, name: 'No photo' },
+    );
+    const res = await request(app)
+      .patch('/api/entities/e-a/photos/replace')
+      .set('x-test-user', USER_A)
+      .send({ oldUrl: 'https://blob/x.png', url: 'https://blob/y.jpg', thumbnailUrl: 'https://blob/y-thumb.jpg' });
+    expect(res.status).toBe(200);
+    const events = fake.container('timeline-events');
+    expect(events.get('t1')!.photo).toEqual({ url: 'https://blob/y.jpg', thumbnailUrl: 'https://blob/y-thumb.jpg' });
+    expect(events.get('t2')!.photo).toEqual({ url: 'https://blob/z.png', thumbnailUrl: 'https://blob/z-thumb.png' });
+    expect(events.get('t3')!.photo).toBeUndefined();
+  });
+
   it('keeps old blobs that the profile photo still uses', async () => {
     const e = fake.container('entities').get('e-a')!;
     e.originalUrl = 'https://blob/x.png';

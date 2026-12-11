@@ -21,6 +21,7 @@ const aiClient = new AzureOpenAI({
 
 const router = Router();
 const container = getContainer('entities');
+const timelineContainer = getContainer('timeline-events');
 
 // GET all entities
 router.get('/', async (req: Request, res: Response) => {
@@ -586,7 +587,8 @@ router.delete('/:id/photos/:index', async (req: Request, res: Response) => {
 // is addressed by its current URL so an edit racing another change can't hit
 // the wrong one; its caption, hidden flag and folder are kept. The old blobs
 // are deleted unless something else on the entity still points at them (the
-// profile photo, or another gallery entry).
+// profile photo, or another gallery entry). Timeline events that show the photo
+// keep a copy of its URLs, so they are repointed at the new media too.
 router.patch('/:id/photos/replace', async (req: Request, res: Response) => {
   try {
     const id = req.params['id'] as string;
@@ -610,6 +612,19 @@ router.patch('/:id/photos/replace', async (req: Request, res: Response) => {
     const photos = allPhotos.map((p, i) => (i === index ? { ...p, url, thumbnailUrl } : p));
     const updated: Entity = { ...existing, photos, modifiedBy: req.user!.email, modifiedAt: new Date().toISOString() };
     const { resource } = await container.item(id, id).replace<Entity>(updated);
+
+    const { resources: events } = await timelineContainer.items
+      .query<TimelineEvent>(
+        withOwnerFilter(req, {
+          query: 'SELECT * FROM c WHERE c.entityId = @entityId',
+          parameters: [{ name: '@entityId', value: id }],
+        }),
+        { partitionKey: id },
+      )
+      .fetchAll();
+    await Promise.all(events
+      .filter(ev => ev.photo?.url === oldUrl)
+      .map(ev => timelineContainer.item(ev.id, ev.entityId).replace<TimelineEvent>({ ...ev, photo: { url, thumbnailUrl } })));
 
     const stillUsed = new Set<string>([
       ...(existing.originalUrl ? [existing.originalUrl] : []),

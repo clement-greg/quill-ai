@@ -723,6 +723,12 @@
             Clothes swap
           </button>
         }
+        @if (!isVideo(photo.url)) {
+          <button mat-stroked-button class="lightbox-action-btn" [disabled]="removingPhoto()" (click)="lightboxCrop()" aria-label="Crop photo">
+            <mat-icon>crop</mat-icon>
+            Crop
+          </button>
+        }
         @if (photo.hidden) {
           <button mat-stroked-button class="lightbox-action-btn" [disabled]="removingPhoto()" (click)="lightboxUnhide()" aria-label="Unhide photo">
             <mat-icon>visibility</mat-icon>

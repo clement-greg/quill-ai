@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Observable, defer, retry, throwError, timeout, timer } from 'rxjs';
-import { Entity } from '@shared/models/entity.model';
+import { Observable, defer, map, retry, switchMap, throwError, timeout, timer } from 'rxjs';
+import { Entity, EntityPhoto } from '@shared/models/entity.model';
 import { TrackedGenerationJob } from '@shared/models/generation-job.model';
 
 /**
@@ -278,6 +278,24 @@ export class EntityService {
     return this.http.post<Entity>(`${this.apiUrl}/${entityId}/photos`, {
       url, thumbnailUrl, hidden, ...(folderId ? { folderId } : {}), ...(caption ? { caption } : {}),
     });
+  }
+
+  /**
+   * Uploads a cropped image and stores it for `photo`: as a copy beside it
+   * (same folder, visibility and caption) or in its place. Answers with the
+   * updated entity and the URL the cropped image now has.
+   */
+  saveCroppedPhoto(
+    entityId: string, photo: EntityPhoto, blob: Blob, mode: 'copy' | 'replace',
+  ): Observable<{ entity: Entity; url: string }> {
+    const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+    const file = new File([blob], `cropped-${Date.now()}.${ext}`, { type: blob.type });
+    return this.uploadThumbnail(file).pipe(
+      switchMap(({ url, thumbnailUrl }) => (mode === 'copy'
+        ? this.addPhoto(entityId, url, thumbnailUrl, !!photo.hidden, photo.folderId, photo.caption)
+        : this.replacePhoto(entityId, photo.url, url, thumbnailUrl)
+      ).pipe(map(entity => ({ entity, url })))),
+    );
   }
 
   /**

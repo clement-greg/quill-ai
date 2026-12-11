@@ -39,6 +39,34 @@ describe('EntityService', () => {
     });
   });
 
+  describe('saveCroppedPhoto()', () => {
+    const photo = { url: 'https://blob.test/a.png', thumbnailUrl: 't', caption: 'Cap', hidden: true, folderId: 'f1' };
+    const uploaded = { url: 'https://blob.test/c.webp', thumbnailUrl: 'https://blob.test/c-t.webp' };
+
+    it('uploads the crop with a matching extension, then adds it as a copy with the original’s metadata', () => {
+      let result: unknown;
+      service.saveCroppedPhoto('e-1', photo, new Blob(['x'], { type: 'image/webp' }), 'copy').subscribe(r => (result = r));
+      const upload = httpMock.expectOne('/api/upload');
+      expect((upload.request.body as FormData).get('file')).toBeInstanceOf(File);
+      expect(((upload.request.body as FormData).get('file') as File).name).toMatch(/^cropped-\d+\.webp$/);
+      upload.flush(uploaded);
+      const add = httpMock.expectOne('/api/entities/e-1/photos');
+      expect(add.request.body).toEqual({ ...uploaded, hidden: true, folderId: 'f1', caption: 'Cap' });
+      add.flush({ id: 'e-1' });
+      expect(result).toEqual({ entity: { id: 'e-1' }, url: uploaded.url });
+    });
+
+    it('replaces the original in place', () => {
+      service.saveCroppedPhoto('e-1', photo, new Blob(['x'], { type: 'image/jpeg' }), 'replace').subscribe();
+      const upload = httpMock.expectOne('/api/upload');
+      expect(((upload.request.body as FormData).get('file') as File).name).toMatch(/\.jpg$/);
+      upload.flush(uploaded);
+      const replace = httpMock.expectOne('/api/entities/e-1/photos/replace');
+      expect(replace.request.body).toEqual({ oldUrl: photo.url, ...uploaded });
+      replace.flush({ id: 'e-1' });
+    });
+  });
+
   describe('addPhoto()', () => {
     it('sends the caption and folder only when given', () => {
       service.addPhoto('e-1', 'u', 't').subscribe();

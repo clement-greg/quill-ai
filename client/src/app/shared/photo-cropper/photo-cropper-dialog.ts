@@ -286,9 +286,3 @@ export function outputType(src: string): string {
   if (ext === 'webp') return 'image/webp';
   return 'image/jpeg';
 }
-
-/** A filename for the upload whose extension matches what the browser actually encoded. */
-export function cropFileName(blob: Blob): string {
-  const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
-  return `cropped-${Date.now()}.${ext}`;
-}
