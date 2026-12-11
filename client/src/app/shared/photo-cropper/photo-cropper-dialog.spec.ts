@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { of, throwError } from 'rxjs';
-import { PhotoCropperData, PhotoCropperDialog, cropFileName, outputType } from './photo-cropper-dialog';
+import { PhotoCropperData, PhotoCropperDialog, outputType } from './photo-cropper-dialog';
 
 describe('PhotoCropperDialog', () => {
   let close: ReturnType<typeof vi.fn>;
@@ -146,11 +146,5 @@ describe('crop output helpers', () => {
     expect(outputType('/api/image/a.webp#t=1')).toBe('image/webp');
     expect(outputType('/api/image/a.jpeg')).toBe('image/jpeg');
     expect(outputType('/api/image/a.heic')).toBe('image/jpeg');
-  });
-
-  it('names the upload after the encoded type', () => {
-    expect(cropFileName(new Blob([], { type: 'image/webp' }))).toMatch(/^cropped-\d+\.webp$/);
-    expect(cropFileName(new Blob([], { type: 'image/png' }))).toMatch(/\.png$/);
-    expect(cropFileName(new Blob([], { type: 'image/jpeg' }))).toMatch(/\.jpg$/);
   });
 });

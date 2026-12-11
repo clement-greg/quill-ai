@@ -41,6 +41,7 @@ import { TimelineEventService } from '../timeline-event.service';
 import { EntityRelationshipService } from '../entity-relationship.service';
 import { UserSettingsService } from '@app/core/services/user-settings.service';
 import { VideoPlayer } from '@app/shared/video-player/video-player';
+import { CropSaveMode, openPhotoCropper } from '@app/shared/photo-cropper/photo-cropper-dialog';
 import { LazyRenderDirective } from '@app/shared/lazy-render/lazy-render';
 import {
   TimelineEventDialogComponent,
@@ -1033,6 +1034,42 @@ export class EntityDetailComponent implements OnDestroy {
     this.entityService.setPhotosHidden(entityId, [actualIdx], false).subscribe({
       next: (updated) => this.entity.set(updated),
     });
+  }
+
+  /** Opens the crop editor on the photo on show (stills only — not videos). */
+  lightboxCrop(): void {
+    const entityId = this.entity()?.id;
+    const photo = this.currentLightboxPhoto();
+    const src = this.proxyUrl(photo?.url);
+    if (!entityId || !photo || !src || this.isVideo(photo.url) || this.lightboxActualIndex() < 0) return;
+    openPhotoCropper(this.dialog, {
+      src,
+      title: photo.caption || this.entity()?.name || 'Photo',
+      save: (blob, mode) => this.saveCrop(entityId, photo, blob, mode),
+    });
+  }
+
+  /**
+   * Stores a crop as a copy or in place of `photo`, then shows it in the
+   * lightbox. A replaced photo's timeline events are repointed by the server;
+   * the copy held here is updated to match.
+   */
+  saveCrop(entityId: string, photo: EntityPhoto, blob: Blob, mode: CropSaveMode): Observable<void> {
+    return this.entityService.saveCroppedPhoto(entityId, photo, blob, mode).pipe(
+      map(({ entity, url }) => {
+        this.entity.set(entity);
+        if (mode === 'replace') {
+          const replaced = entity.photos?.find(p => p.url === url);
+          if (replaced) {
+            this.timelineEvents.update(events => events.map(ev => ev.photo?.url === photo.url
+              ? { ...ev, photo: { url: replaced.url, thumbnailUrl: replaced.thumbnailUrl } }
+              : ev));
+          }
+        }
+        const index = this.visiblePhotos().findIndex(p => p.url === url);
+        this.showLightboxPhoto(index >= 0 ? index : this.lightboxIndex(), 'next');
+      }),
+    );
   }
 
   lightboxDelete(): void {

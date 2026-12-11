@@ -7,7 +7,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatDialog } from '@angular/material/dialog';
-import { forkJoin, map, Observable, Subscription, switchMap } from 'rxjs';
+import { forkJoin, map, Observable, Subscription } from 'rxjs';
 import { Entity, EntityPhoto, isVideoUrl } from '@shared/models/entity.model';
 import { Series } from '@shared/models/series.model';
 import { EntityService } from '@app/features/entities/entity.service';
@@ -16,7 +16,7 @@ import { HeaderService } from '@app/core/services/header.service';
 import { SeriesContextService } from '@app/core/services/series-context.service';
 import { UserSettingsService } from '@app/core/services/user-settings.service';
 import { VideoPlayer } from '@app/shared/video-player/video-player';
-import { CropSaveMode, cropFileName, openPhotoCropper } from '@app/shared/photo-cropper/photo-cropper-dialog';
+import { CropSaveMode, openPhotoCropper } from '@app/shared/photo-cropper/photo-cropper-dialog';
 
 interface GalleryPhoto {
   entity: Entity;
@@ -243,14 +243,8 @@ export class PhotoGalleryComponent implements OnInit, OnDestroy {
    * shows the result.
    */
   saveCrop(item: GalleryPhoto, blob: Blob, mode: CropSaveMode): Observable<void> {
-    const file = new File([blob], cropFileName(blob), { type: blob.type });
-    const { entity, photo } = item;
-    return this.entityService.uploadThumbnail(file).pipe(
-      switchMap(({ url, thumbnailUrl }) => (mode === 'copy'
-        ? this.entityService.addPhoto(entity.id, url, thumbnailUrl, !!photo.hidden, photo.folderId, photo.caption)
-        : this.entityService.replacePhoto(entity.id, photo.url, url, thumbnailUrl)
-      ).pipe(map(updated => ({ updated, url })))),
-      map(({ updated, url }) => {
+    return this.entityService.saveCroppedPhoto(item.entity.id, item.photo, blob, mode).pipe(
+      map(({ entity: updated, url }) => {
         this.allEntities.update(list => list.map(e => (e.id === updated.id ? updated : e)));
         const index = this.galleryPhotos().findIndex(g => g.entity.id === updated.id && g.photo.url === url);
         if (index >= 0) this.lightboxIndex.set(index);

@@ -516,3 +516,78 @@ describe('EntityDetailComponent photo folders', () => {
     expect(cmp.currentLightboxPhoto()?.url).toBe('in-ys');
   });
 });
+
+describe('EntityDetailComponent lightbox crop', () => {
+  let saveCroppedPhoto: ReturnType<typeof vi.fn>;
+  let dialogOpen: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    saveCroppedPhoto = vi.fn();
+    dialogOpen = vi.fn();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: EntityService, useValue: stubService<EntityService>({ saveCroppedPhoto }) },
+        { provide: TimelineEventService, useValue: stubService<TimelineEventService>() },
+        { provide: EntityRelationshipService, useValue: stubService<EntityRelationshipService>() },
+        { provide: MapService, useValue: stubService<MapService>() },
+        { provide: MatDialog, useValue: stubService<MatDialog>({ open: dialogOpen }) },
+        { provide: MatSnackBar, useValue: { open: vi.fn() } },
+        { provide: UserSettingsService, useValue: stubService<UserSettingsService>({ showHiddenPhotos: signal(false) }) },
+      ],
+    });
+  });
+
+  function openOn(urls: string[], index: number) {
+    const fixture = TestBed.createComponent(EntityDetailComponent);
+    fixture.componentRef.setInput('entityId', 'e1');
+    const cmp = fixture.componentInstance;
+    cmp.entity.set(entityWith(urls));
+    cmp.openLightbox(index);
+    return cmp;
+  }
+
+  it('opens the cropper on the photo on show, through the image proxy', () => {
+    const cmp = openOn(['https://blob/a.jpg', 'https://blob/b.jpg'], 1);
+    cmp.lightboxCrop();
+    expect(dialogOpen).toHaveBeenCalledTimes(1);
+    expect(dialogOpen.mock.calls[0][1].data.src).toBe('/api/image/b.jpg');
+  });
+
+  it('does not offer cropping for a video', () => {
+    const cmp = openOn(['https://blob/a.mp4'], 0);
+    cmp.lightboxCrop();
+    expect(dialogOpen).not.toHaveBeenCalled();
+  });
+
+  it('shows a saved copy in the lightbox', async () => {
+    const cmp = openOn(['https://blob/a.jpg', 'https://blob/b.jpg'], 0);
+    const photo = cmp.currentLightboxPhoto()!;
+    saveCroppedPhoto.mockReturnValue(of({
+      entity: entityWith(['https://blob/a.jpg', 'https://blob/b.jpg', 'https://blob/c.jpg']),
+      url: 'https://blob/c.jpg',
+    }));
+    const blob = new Blob(['x']);
+    await new Promise<void>(done => cmp.saveCrop('e1', photo, blob, 'copy').subscribe({ complete: done }));
+    expect(saveCroppedPhoto).toHaveBeenCalledWith('e1', photo, blob, 'copy');
+    expect(cmp.currentLightboxPhoto()?.url).toBe('https://blob/c.jpg');
+  });
+
+  it('swaps a replaced photo in place and repoints the timeline events that showed it', async () => {
+    const cmp = openOn(['https://blob/a.jpg', 'https://blob/b.jpg'], 1);
+    const photo = cmp.currentLightboxPhoto()!;
+    cmp.timelineEvents.set([
+      { id: 't1', photo: { url: 'https://blob/b.jpg', thumbnailUrl: 'old' } },
+      { id: 't2', photo: { url: 'https://blob/a.jpg', thumbnailUrl: 'keep' } },
+    ] as never);
+    const updated = entityWith(['https://blob/a.jpg', 'https://blob/c.jpg']);
+    updated.photos![1].thumbnailUrl = 'https://blob/c-t.jpg';
+    saveCroppedPhoto.mockReturnValue(of({ entity: updated, url: 'https://blob/c.jpg' }));
+    await new Promise<void>(done => cmp.saveCrop('e1', photo, new Blob(['x']), 'replace').subscribe({ complete: done }));
+    expect(cmp.lightboxIndex()).toBe(1);
+    expect(cmp.currentLightboxPhoto()?.url).toBe('https://blob/c.jpg');
+    expect(cmp.timelineEvents().map(e => e.photo)).toEqual([
+      { url: 'https://blob/c.jpg', thumbnailUrl: 'https://blob/c-t.jpg' },
+      { url: 'https://blob/a.jpg', thumbnailUrl: 'keep' },
+    ]);
+  });
+});

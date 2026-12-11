@@ -18,19 +18,11 @@ function entity(photos = [photoA, photoB]): Entity {
 }
 
 describe('PhotoGalleryComponent — crop', () => {
-  let entityService: {
-    uploadThumbnail: ReturnType<typeof vi.fn>;
-    addPhoto: ReturnType<typeof vi.fn>;
-    replacePhoto: ReturnType<typeof vi.fn>;
-  };
+  let entityService: { saveCroppedPhoto: ReturnType<typeof vi.fn> };
   let dialog: { open: ReturnType<typeof vi.fn>; openDialogs: unknown[] };
 
   function create() {
-    entityService = {
-      uploadThumbnail: vi.fn(() => of({ url: 'https://blob/c.jpg', thumbnailUrl: 'https://blob/c-t.jpg' })),
-      addPhoto: vi.fn(),
-      replacePhoto: vi.fn(),
-    };
+    entityService = { saveCroppedPhoto: vi.fn() };
     dialog = { open: vi.fn(), openDialogs: [] };
     TestBed.configureTestingModule({
       providers: [
@@ -66,29 +58,30 @@ describe('PhotoGalleryComponent — crop', () => {
     expect(data.title).toBe('Cap');
   });
 
-  it('saves a copy beside the original, keeping its folder, visibility and caption, and shows it', async () => {
+  it('saves a copy and shows it', async () => {
     const cmp = create();
     const updated = entity([photoA, photoB, { ...photoA, url: 'https://blob/c.jpg', thumbnailUrl: 'https://blob/c-t.jpg' }]);
-    entityService.addPhoto.mockReturnValue(of(updated));
+    entityService.saveCroppedPhoto.mockReturnValue(of({ entity: updated, url: 'https://blob/c.jpg' }));
     cmp.openLightbox(0);
+    const blob = new Blob(['x'], { type: 'image/jpeg' });
 
-    await firstValueFrom(cmp.saveCrop(cmp.galleryPhotos()[0], new Blob(['x'], { type: 'image/jpeg' }), 'copy'));
+    await firstValueFrom(cmp.saveCrop(cmp.galleryPhotos()[0], blob, 'copy'));
 
-    const file = entityService.uploadThumbnail.mock.calls[0][0] as File;
-    expect(file.type).toBe('image/jpeg');
-    expect(entityService.addPhoto).toHaveBeenCalledWith('e1', 'https://blob/c.jpg', 'https://blob/c-t.jpg', true, 'f1', 'Cap');
+    expect(entityService.saveCroppedPhoto).toHaveBeenCalledWith('e1', photoA, blob, 'copy');
     expect(cmp.galleryPhotos()).toHaveLength(3);
     expect(cmp.currentLightboxPhoto()?.photo.url).toBe('https://blob/c.jpg');
   });
 
   it('replaces the original in place', async () => {
     const cmp = create();
-    entityService.replacePhoto.mockReturnValue(of(entity([{ ...photoA, url: 'https://blob/c.jpg', thumbnailUrl: 'https://blob/c-t.jpg' }, photoB])));
+    entityService.saveCroppedPhoto.mockReturnValue(of({
+      entity: entity([{ ...photoA, url: 'https://blob/c.jpg', thumbnailUrl: 'https://blob/c-t.jpg' }, photoB]),
+      url: 'https://blob/c.jpg',
+    }));
     cmp.openLightbox(0);
 
     await firstValueFrom(cmp.saveCrop(cmp.galleryPhotos()[0], new Blob(['x'], { type: 'image/png' }), 'replace'));
 
-    expect(entityService.replacePhoto).toHaveBeenCalledWith('e1', 'https://blob/a.jpg', 'https://blob/c.jpg', 'https://blob/c-t.jpg');
     expect(cmp.lightboxIndex()).toBe(0);
     expect(cmp.currentLightboxPhoto()?.photo.url).toBe('https://blob/c.jpg');
   });
