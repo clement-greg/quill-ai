@@ -1,0 +1,78 @@
+<div class="pc-top">
+  <button mat-icon-button (click)="cancel()" [disabled]="!!saving()" matTooltip="Cancel" aria-label="Cancel cropping">
+    <mat-icon>close</mat-icon>
+  </button>
+  <h2 class="pc-title">Crop photo</h2>
+  <button mat-icon-button (click)="reset()" [disabled]="!natural() || !!saving()" matTooltip="Reset crop" aria-label="Reset crop">
+    <mat-icon>restart_alt</mat-icon>
+  </button>
+</div>
+
+<div class="pc-stage" #stage>
+  @if (loadError()) {
+    <p class="pc-message" role="alert">This photo couldn’t be loaded.</p>
+  } @else if (!natural()) {
+    <mat-spinner diameter="40" aria-label="Loading photo"></mat-spinner>
+  }
+
+  <div class="pc-frame"
+       [class.pc-hidden]="!natural()"
+       [class.pc-dragging]="dragging()"
+       [style.width.px]="display().w"
+       [style.height.px]="display().h"
+       (pointerdown)="onPointerDown($event)"
+       (pointermove)="onPointerMove($event)"
+       (pointerup)="onPointerUp($event)"
+       (pointercancel)="onPointerUp($event)">
+    <img #img class="pc-image" [src]="data.src" [alt]="data.title" draggable="false"
+         (load)="onImageLoad()" (error)="onImageError()" />
+
+    <div class="pc-shade" aria-hidden="true">
+      <div class="pc-shade-hole"
+           [style.left.px]="cropDisplay().x" [style.top.px]="cropDisplay().y"
+           [style.width.px]="cropDisplay().w" [style.height.px]="cropDisplay().h"></div>
+    </div>
+
+    <div class="pc-box"
+         tabindex="0"
+         role="group"
+         aria-label="Crop area. Drag to move, drag the corners to resize. Arrow keys move it; Shift plus arrow keys resize it."
+         (keydown)="onBoxKey($event)"
+         [style.left.px]="cropDisplay().x" [style.top.px]="cropDisplay().y"
+         [style.width.px]="cropDisplay().w" [style.height.px]="cropDisplay().h">
+      <div class="pc-grid" aria-hidden="true"></div>
+      @for (h of handles; track h) {
+        <div class="pc-handle" [class]="'pc-handle pc-handle-' + h" [attr.data-handle]="h" aria-hidden="true"></div>
+      }
+    </div>
+  </div>
+</div>
+
+<div class="pc-bottom">
+  <div class="pc-aspects" role="group" aria-label="Aspect ratio">
+    @for (opt of aspectOptions; track opt.label) {
+      <button type="button" class="pc-aspect" [class.pc-aspect-on]="aspect() === opt"
+              [attr.aria-pressed]="aspect() === opt" [disabled]="!natural() || !!saving()"
+              (click)="setAspect(opt)">{{ opt.label }}</button>
+    }
+  </div>
+
+  @if (pixelSize(); as px) {
+    <div class="pc-size" aria-live="polite">{{ px.w }} × {{ px.h }}</div>
+  }
+
+  @if (saveError()) {
+    <div class="pc-error" role="alert">{{ saveError() }}</div>
+  }
+
+  <div class="pc-actions">
+    <button mat-stroked-button class="pc-btn-copy" (click)="save('copy')" [disabled]="!natural() || !!saving()">
+      @if (saving() === 'copy') { <mat-spinner diameter="18"></mat-spinner> } @else { <mat-icon>content_copy</mat-icon> }
+      Save as copy
+    </button>
+    <button mat-flat-button class="pc-btn-replace" (click)="save('replace')" [disabled]="!natural() || !!saving()">
+      @if (saving() === 'replace') { <mat-spinner diameter="18"></mat-spinner> } @else { <mat-icon>check</mat-icon> }
+      Replace original
+    </button>
+  </div>
+</div>

@@ -123,6 +123,11 @@
           <span class="lightbox-caption">{{ item.photo.caption }}</span>
         }
         <span class="lightbox-counter">{{ lightboxIndex() + 1 }} / {{ galleryPhotos().length }}</span>
+        @if (canCrop(item)) {
+          <button mat-icon-button (click)="openCropper()" matTooltip="Crop photo" aria-label="Crop photo">
+            <mat-icon>crop</mat-icon>
+          </button>
+        }
         <button mat-icon-button (click)="toggleSlideshow()" [matTooltip]="slideshowActive() ? 'Stop slideshow' : 'Start slideshow'">
           <mat-icon>{{ slideshowActive() ? 'stop' : 'play_arrow' }}</mat-icon>
         </button>

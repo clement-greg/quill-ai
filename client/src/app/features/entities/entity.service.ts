@@ -272,10 +272,20 @@ export class EntityService {
     return this.http.patch<void>(`${this.apiUrl}/reorder`, { ids });
   }
 
-  addPhoto(entityId: string, url: string, thumbnailUrl: string, hidden = false, folderId?: string | null): Observable<Entity> {
+  addPhoto(
+    entityId: string, url: string, thumbnailUrl: string, hidden = false, folderId?: string | null, caption?: string,
+  ): Observable<Entity> {
     return this.http.post<Entity>(`${this.apiUrl}/${entityId}/photos`, {
-      url, thumbnailUrl, hidden, ...(folderId ? { folderId } : {}),
+      url, thumbnailUrl, hidden, ...(folderId ? { folderId } : {}), ...(caption ? { caption } : {}),
     });
+  }
+
+  /**
+   * Swaps a photo's media for an edited version (e.g. a crop), addressed by its
+   * current URL. Caption, visibility and folder are kept; the old blobs go.
+   */
+  replacePhoto(entityId: string, oldUrl: string, url: string, thumbnailUrl: string): Observable<Entity> {
+    return this.http.patch<Entity>(`${this.apiUrl}/${entityId}/photos/replace`, { oldUrl, url, thumbnailUrl });
   }
 
   createPhotoFolder(entityId: string, name: string, parentId: string | null): Observable<Entity> {

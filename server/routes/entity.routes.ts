@@ -582,6 +582,53 @@ router.delete('/:id/photos/:index', async (req: Request, res: Response) => {
   }
 });
 
+// PATCH swap one photo's media for an edited version (e.g. a crop). The photo
+// is addressed by its current URL so an edit racing another change can't hit
+// the wrong one; its caption, hidden flag and folder are kept. The old blobs
+// are deleted unless something else on the entity still points at them (the
+// profile photo, or another gallery entry).
+router.patch('/:id/photos/replace', async (req: Request, res: Response) => {
+  try {
+    const id = req.params['id'] as string;
+    const { oldUrl, url, thumbnailUrl } = req.body as { oldUrl?: string; url?: string; thumbnailUrl?: string };
+    if (!oldUrl || !url || !thumbnailUrl) {
+      res.status(400).json({ error: 'oldUrl, url and thumbnailUrl are required' });
+      return;
+    }
+    const existing = await readOwnedItem<Entity>(container, id, id, req);
+    if (!existing) {
+      res.status(404).json({ error: 'Entity not found' });
+      return;
+    }
+    const allPhotos = existing.photos ?? [];
+    const index = allPhotos.findIndex(p => p.url === oldUrl);
+    if (index < 0) {
+      res.status(404).json({ error: 'Photo not found' });
+      return;
+    }
+    const old = allPhotos[index];
+    const photos = allPhotos.map((p, i) => (i === index ? { ...p, url, thumbnailUrl } : p));
+    const updated: Entity = { ...existing, photos, modifiedBy: req.user!.email, modifiedAt: new Date().toISOString() };
+    const { resource } = await container.item(id, id).replace<Entity>(updated);
+
+    const stillUsed = new Set<string>([
+      ...(existing.originalUrl ? [existing.originalUrl] : []),
+      ...(existing.thumbnailUrl ? [existing.thumbnailUrl] : []),
+      ...photos.flatMap(p => [p.url, p.thumbnailUrl]),
+    ]);
+    const blobNameFromUrl = (u: string) => new URL(u).pathname.split('/').pop()!;
+    await Promise.allSettled(
+      [...new Set([old.url, old.thumbnailUrl])]
+        .filter(u => !stillUsed.has(u))
+        .map(u => deleteBlob(blobNameFromUrl(u)))
+    );
+    res.json(resource);
+  } catch (err) {
+    console.error('Error replacing photo:', err);
+    res.status(500).json({ error: 'Failed to replace photo' });
+  }
+});
+
 // PATCH set hidden flag on one or more photos by index
 router.patch('/:id/photos/visibility', async (req: Request, res: Response) => {
   try {

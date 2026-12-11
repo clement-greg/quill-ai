@@ -1,0 +1,234 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  color: #fff;
+  background: #111;
+  outline: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  box-sizing: border-box;
+}
+
+.pc-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  flex: none;
+
+  button { color: #fff; }
+}
+
+.pc-title {
+  flex: 1;
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+// Padding leaves room for the handles' touch targets at the photo's edges.
+.pc-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pc-message { color: rgba(255, 255, 255, 0.85); }
+
+.pc-frame {
+  position: relative;
+  flex: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: crosshair;
+
+  &.pc-hidden {
+    position: absolute;
+    visibility: hidden;
+  }
+}
+
+.pc-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+// The dimmed area around the crop: a hole whose huge shadow is clipped to the photo.
+.pc-shade {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.pc-shade-hole {
+  position: absolute;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.6);
+}
+
+.pc-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  cursor: move;
+  outline: none;
+
+  &:focus-visible {
+    outline: 2px solid #8ab4f8;
+    outline-offset: 2px;
+  }
+}
+
+// Rule-of-thirds guides, shown while dragging.
+.pc-grid {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.15s;
+  pointer-events: none;
+  background:
+    linear-gradient(to right, transparent calc(33.333% - 0.5px), rgba(255, 255, 255, 0.5) calc(33.333% - 0.5px), rgba(255, 255, 255, 0.5) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px), transparent calc(66.666% - 0.5px), rgba(255, 255, 255, 0.5) calc(66.666% - 0.5px), rgba(255, 255, 255, 0.5) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px)),
+    linear-gradient(to bottom, transparent calc(33.333% - 0.5px), rgba(255, 255, 255, 0.5) calc(33.333% - 0.5px), rgba(255, 255, 255, 0.5) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px), transparent calc(66.666% - 0.5px), rgba(255, 255, 255, 0.5) calc(66.666% - 0.5px), rgba(255, 255, 255, 0.5) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px));
+}
+
+.pc-dragging .pc-grid { opacity: 1; }
+
+// Each handle is a 44px touch target; ::after draws the visible mark.
+$hit: 44px;
+$mark: 22px;
+$thick: 4px;
+
+.pc-handle {
+  position: absolute;
+  width: $hit;
+  height: $hit;
+  margin: (-$hit * 0.5) 0 0 (-$hit * 0.5);
+  z-index: 1;
+
+  &::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    border-color: #fff;
+    border-style: solid;
+    border-width: 0;
+    filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.6));
+  }
+}
+
+.pc-handle-nw { left: 0; top: 0; cursor: nwse-resize; }
+.pc-handle-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.pc-handle-se { left: 100%; top: 100%; cursor: nwse-resize; }
+.pc-handle-sw { left: 0; top: 100%; cursor: nesw-resize; }
+.pc-handle-n { left: 50%; top: 0; cursor: ns-resize; }
+.pc-handle-s { left: 50%; top: 100%; cursor: ns-resize; }
+.pc-handle-e { left: 100%; top: 50%; cursor: ew-resize; }
+.pc-handle-w { left: 0; top: 50%; cursor: ew-resize; }
+
+// Corner marks: an L that sits on the corner, pointing into the crop.
+.pc-handle-nw::after, .pc-handle-ne::after, .pc-handle-se::after, .pc-handle-sw::after {
+  width: $mark;
+  height: $mark;
+}
+.pc-handle-nw::after { margin: -$thick 0 0 (-$thick); border-top-width: $thick; border-left-width: $thick; }
+.pc-handle-ne::after { margin: -$thick 0 0 ($thick - $mark); border-top-width: $thick; border-right-width: $thick; }
+.pc-handle-se::after { margin: ($thick - $mark) 0 0 ($thick - $mark); border-bottom-width: $thick; border-right-width: $thick; }
+.pc-handle-sw::after { margin: ($thick - $mark) 0 0 (-$thick); border-bottom-width: $thick; border-left-width: $thick; }
+
+// Edge marks: a short bar centred on the edge.
+.pc-handle-n::after, .pc-handle-s::after {
+  width: $mark;
+  height: 0;
+  margin: (-$thick * 0.5) 0 0 (-$mark * 0.5);
+  border-top-width: $thick;
+}
+.pc-handle-e::after, .pc-handle-w::after {
+  width: 0;
+  height: $mark;
+  margin: (-$mark * 0.5) 0 0 (-$thick * 0.5);
+  border-left-width: $thick;
+}
+
+.pc-bottom {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 16px;
+}
+
+.pc-aspects {
+  display: flex;
+  gap: 6px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 2px;
+  scrollbar-width: none;
+}
+
+.pc-aspect {
+  flex: none;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+
+  &.pc-aspect-on {
+    background: #fff;
+    color: #111;
+    border-color: #fff;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #8ab4f8;
+    outline-offset: 2px;
+  }
+
+  &:disabled { opacity: 0.5; cursor: default; }
+}
+
+.pc-size {
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.8);
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-error {
+  color: #ffb4ab;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.pc-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+
+  button { min-height: 44px; }
+  mat-spinner { display: inline-block; margin-right: 8px; vertical-align: middle; }
+}
+
+.pc-btn-copy {
+  --mdc-outlined-button-label-text-color: #fff;
+  --mat-button-outlined-label-text-color: #fff;
+  --mdc-outlined-button-outline-color: rgba(255, 255, 255, 0.6);
+  --mat-button-outlined-outline-color: rgba(255, 255, 255, 0.6);
+}
