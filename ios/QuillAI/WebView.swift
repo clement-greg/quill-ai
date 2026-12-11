@@ -34,6 +34,8 @@ struct WebView: UIViewRepresentable {
         #endif
         context.coordinator.webView = webView
         context.coordinator.loadedPage = page.id
+        let coordinator = context.coordinator
+        QuillAPI.sessionFromWebApp = { [weak coordinator] in await coordinator?.webAppRefreshToken() }
         webView.load(URLRequest(url: page.url))
         return webView
     }
@@ -183,6 +185,27 @@ struct WebView: UIViewRepresentable {
             }
         }
 
+        /// The refresh token the web app holds (AuthService's `app_refresh_token`),
+        /// for when the Keychain copy is missing or refused. Gives up after a few
+        /// seconds, since the page may be suspended while the app is in the background.
+        func webAppRefreshToken() async -> String? {
+            guard let webView, isAppOrigin(webView.url) else { return nil }
+            return await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+                let once = Once(done)
+                Task { @MainActor in
+                    let value = try? await webView.callAsyncJavaScript(
+                        "return localStorage.getItem('app_refresh_token')",
+                        contentWorld: .page
+                    )
+                    once.resume(value as? String)
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(3))
+                    once.resume(nil)
+                }
+            }
+        }
+
         private func settle(id: Int, ok: Bool, value: Any) async {
             _ = try? await webView?.callAsyncJavaScript(
                 "window.__quillNativeSettle(id, ok, value)",
@@ -222,5 +245,16 @@ struct WebView: UIViewRepresentable {
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             webView.reload()
         }
+    }
+}
+
+/// Resumes a continuation the first time only, whichever of several racers wins.
+@MainActor
+private final class Once {
+    private var continuation: CheckedContinuation<String?, Never>?
+    init(_ continuation: CheckedContinuation<String?, Never>) { self.continuation = continuation }
+    func resume(_ value: String?) {
+        continuation?.resume(returning: value)
+        continuation = nil
     }
 }

@@ -168,16 +168,38 @@ enum QuillAPI {
 
     // MARK: - Plumbing
 
+    /// Fetches the web app's current refresh token when the Keychain has none
+    /// that works. Set by the app's web view; nil in the widgets, which can't ask.
+    @MainActor static var sessionFromWebApp: (() async -> String?)?
+
     /// Trades the stored refresh token for a short-lived access token, storing
-    /// the rotated refresh token so the session keeps sliding forward.
+    /// the rotated refresh token so the session keeps sliding forward. If the
+    /// Keychain has no token, or one the server refuses, it tries a newer one
+    /// the web app stored meanwhile, then asks the web app for its own, before
+    /// giving up as signed out.
     private static func accessToken() async throws -> String {
-        guard let refresh = SessionStore.refreshToken else { throw QuillAPIError.notSignedIn }
+        var tried: Set<String> = []
+        func attempt(_ refresh: String?) async throws -> String? {
+            guard let refresh, tried.insert(refresh).inserted else { return nil }
+            return try await exchange(refresh)
+        }
+        if let token = try await attempt(SessionStore.refreshToken) { return token }
+        if let token = try await attempt(SessionStore.refreshToken) { return token }
+        if let ask = await MainActor.run(body: { sessionFromWebApp }),
+           let shared = await ask(), let token = try await attempt(shared) {
+            return token
+        }
+        throw QuillAPIError.notSignedIn
+    }
+
+    /// One refresh: the new access token, or nil if the server refused `refresh`.
+    private static func exchange(_ refresh: String) async throws -> String? {
         let (data, response) = try await post("/api/auth/refresh", body: ["refreshToken": refresh], token: nil)
+        if response.statusCode == 401 {
+            SessionStore.clear(ifStill: refresh)
+            return nil
+        }
         guard response.statusCode == 200 else {
-            if response.statusCode == 401 {
-                SessionStore.save(nil)
-                throw QuillAPIError.notSignedIn
-            }
             throw QuillAPIError.server(message(from: data, fallback: "Quill AI couldn't sign you in."))
         }
         let pair = try JSONDecoder().decode(TokenPair.self, from: data)
