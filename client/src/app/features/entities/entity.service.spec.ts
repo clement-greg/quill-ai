@@ -27,6 +27,29 @@ describe('EntityService', () => {
     });
   });
 
+  describe('replacePhoto()', () => {
+    it('patches the old url and the new media urls', () => {
+      service.replacePhoto('e-1', 'https://blob.test/a.png', 'https://blob.test/b.jpg', 'https://blob.test/b-thumb.jpg').subscribe();
+      const req = httpMock.expectOne('/api/entities/e-1/photos/replace');
+      expect(req.request.method).toBe('PATCH');
+      expect(req.request.body).toEqual({
+        oldUrl: 'https://blob.test/a.png', url: 'https://blob.test/b.jpg', thumbnailUrl: 'https://blob.test/b-thumb.jpg',
+      });
+      req.flush({});
+    });
+  });
+
+  describe('addPhoto()', () => {
+    it('sends the caption and folder only when given', () => {
+      service.addPhoto('e-1', 'u', 't').subscribe();
+      expect(httpMock.expectOne('/api/entities/e-1/photos').request.body).toEqual({ url: 'u', thumbnailUrl: 't', hidden: false });
+
+      service.addPhoto('e-1', 'u', 't', true, 'f-1', 'Hello').subscribe();
+      expect(httpMock.expectOne('/api/entities/e-1/photos').request.body)
+        .toEqual({ url: 'u', thumbnailUrl: 't', hidden: true, folderId: 'f-1', caption: 'Hello' });
+    });
+  });
+
   describe('clothesSwap()', () => {
     const JOB: PhotoGenJob = { promptId: 'swap-1', seed: 11, queueNumber: 2, count: 2, tracked: true };
 

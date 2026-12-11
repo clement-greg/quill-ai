@@ -6,7 +6,8 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { forkJoin, Subscription } from 'rxjs';
+import { MatDialog } from '@angular/material/dialog';
+import { forkJoin, map, Observable, Subscription, switchMap } from 'rxjs';
 import { Entity, EntityPhoto, isVideoUrl } from '@shared/models/entity.model';
 import { Series } from '@shared/models/series.model';
 import { EntityService } from '@app/features/entities/entity.service';
@@ -15,6 +16,7 @@ import { HeaderService } from '@app/core/services/header.service';
 import { SeriesContextService } from '@app/core/services/series-context.service';
 import { UserSettingsService } from '@app/core/services/user-settings.service';
 import { VideoPlayer } from '@app/shared/video-player/video-player';
+import { CropSaveMode, cropFileName, openPhotoCropper } from '@app/shared/photo-cropper/photo-cropper-dialog';
 
 interface GalleryPhoto {
   entity: Entity;
@@ -42,6 +44,7 @@ export class PhotoGalleryComponent implements OnInit, OnDestroy {
   private headerService = inject(HeaderService);
   private seriesContext = inject(SeriesContextService);
   private settingsService = inject(UserSettingsService);
+  private dialog = inject(MatDialog);
 
   loading = signal(false);
   allSeries = signal<Series[]>([]);
@@ -153,6 +156,8 @@ export class PhotoGalleryComponent implements OnInit, OnDestroy {
   @HostListener('document:keydown', ['$event'])
   onDocumentKey(event: KeyboardEvent): void {
     if (!this.lightboxOpen()) return;
+    // A dialog over the lightbox (the cropper) owns the keyboard.
+    if (this.dialog.openDialogs.length > 0) return;
     // Arrow keys seek inside a focused video player — don't also navigate.
     if (event.key !== 'Escape' && this.isFromVideoPlayer(event)) return;
     if (event.key === 'ArrowLeft')  { this.prevPhoto(); event.preventDefault(); }
@@ -211,6 +216,47 @@ export class PhotoGalleryComponent implements OnInit, OnDestroy {
     this.slideDir.set('next');
     this.lightboxIndex.update(i => (i + 1) % photos.length);
     this.lightboxKey.update(k => k + 1);
+  }
+
+  // ── Crop ──────────────────────────────────────────────────────────────────
+
+  /** Only real gallery photos can be cropped — not videos or a bare profile picture. */
+  canCrop(item: GalleryPhoto | null): boolean {
+    return !!item && !this.isVideo(item.photo.url) && (item.entity.photos ?? []).includes(item.photo);
+  }
+
+  openCropper(): void {
+    const item = this.currentLightboxPhoto();
+    const src = this.proxyUrl(item?.photo.url);
+    if (!item || !src || !this.canCrop(item)) return;
+    this.stopSlideshow();
+    openPhotoCropper(this.dialog, {
+      src,
+      title: item.photo.caption || item.entity.name,
+      save: (blob, mode) => this.saveCrop(item, blob, mode),
+    });
+  }
+
+  /**
+   * Uploads the crop, then either adds it beside the original (same folder,
+   * visibility and caption) or swaps it in for the original. The lightbox then
+   * shows the result.
+   */
+  saveCrop(item: GalleryPhoto, blob: Blob, mode: CropSaveMode): Observable<void> {
+    const file = new File([blob], cropFileName(blob), { type: blob.type });
+    const { entity, photo } = item;
+    return this.entityService.uploadThumbnail(file).pipe(
+      switchMap(({ url, thumbnailUrl }) => (mode === 'copy'
+        ? this.entityService.addPhoto(entity.id, url, thumbnailUrl, !!photo.hidden, photo.folderId, photo.caption)
+        : this.entityService.replacePhoto(entity.id, photo.url, url, thumbnailUrl)
+      ).pipe(map(updated => ({ updated, url })))),
+      map(({ updated, url }) => {
+        this.allEntities.update(list => list.map(e => (e.id === updated.id ? updated : e)));
+        const index = this.galleryPhotos().findIndex(g => g.entity.id === updated.id && g.photo.url === url);
+        if (index >= 0) this.lightboxIndex.set(index);
+        this.lightboxKey.update(k => k + 1);
+      }),
+    );
   }
 
   // ── Slideshow ─────────────────────────────────────────────────────────────

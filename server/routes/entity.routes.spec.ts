@@ -212,6 +212,53 @@ describe('POST /:id/photos/:index/move', () => {
   });
 });
 
+describe('PATCH /:id/photos/replace', () => {
+  const { deleteBlob } = jest.requireMock('../services/storage') as { deleteBlob: jest.Mock };
+  beforeEach(() => deleteBlob.mockClear());
+
+  it('swaps the media in place, keeps the photo’s other fields, and deletes the old blobs', async () => {
+    const e = fake.container('entities').get('e-a')!;
+    e.photos = [{ url: 'https://blob/x.png', thumbnailUrl: 'https://blob/x-thumb.png', caption: 'Hi', hidden: true }];
+    fake.container('entities').seed(e);
+    const res = await request(app)
+      .patch('/api/entities/e-a/photos/replace')
+      .set('x-test-user', USER_A)
+      .send({ oldUrl: 'https://blob/x.png', url: 'https://blob/y.jpg', thumbnailUrl: 'https://blob/y-thumb.jpg' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.photos).toEqual([
+      { url: 'https://blob/y.jpg', thumbnailUrl: 'https://blob/y-thumb.jpg', caption: 'Hi', hidden: true },
+    ]);
+    expect(deleteBlob.mock.calls.map(c => c[0]).sort()).toEqual(['x-thumb.png', 'x.png']);
+  });
+
+  it('keeps old blobs that the profile photo still uses', async () => {
+    const e = fake.container('entities').get('e-a')!;
+    e.originalUrl = 'https://blob/x.png';
+    e.thumbnailUrl = 'https://blob/x-thumb.png';
+    fake.container('entities').seed(e);
+    await request(app)
+      .patch('/api/entities/e-a/photos/replace')
+      .set('x-test-user', USER_A)
+      .send({ oldUrl: 'https://blob/x.png', url: 'https://blob/y.jpg', thumbnailUrl: 'https://blob/y-thumb.jpg' });
+    expect(deleteBlob).not.toHaveBeenCalled();
+  });
+
+  it('404s for an unknown photo or another user’s entity, and 400s without urls', async () => {
+    const body = { oldUrl: 'https://blob/x.png', url: 'https://blob/y.jpg', thumbnailUrl: 'https://blob/y-thumb.jpg' };
+    const unknown = await request(app).patch('/api/entities/e-a/photos/replace').set('x-test-user', USER_A)
+      .send({ ...body, oldUrl: 'https://blob/nope.png' });
+    expect(unknown.status).toBe(404);
+    const other = await request(app).patch('/api/entities/e-b/photos/replace').set('x-test-user', USER_A).send(body);
+    expect(other.status).toBe(404);
+    const missing = await request(app).patch('/api/entities/e-a/photos/replace').set('x-test-user', USER_A)
+      .send({ oldUrl: 'https://blob/x.png' });
+    expect(missing.status).toBe(400);
+    expect((fake.container('entities').get('e-a')!.photos as { url: string }[])[0].url).toBe('https://blob/x.png');
+    expect(deleteBlob).not.toHaveBeenCalled();
+  });
+});
+
 describe('photo folders', () => {
   const A = 'https://blob/x.png';
 

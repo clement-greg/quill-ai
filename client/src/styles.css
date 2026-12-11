@@ -264,3 +264,10 @@ body.resizing-col, body.resizing-col * {
   border-radius: 0;
   overflow: hidden;
 }
+
+.photo-cropper-panel .mat-mdc-dialog-surface {
+  background: #111;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: hidden;
+}
