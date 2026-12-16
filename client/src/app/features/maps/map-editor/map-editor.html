@@ -228,7 +228,7 @@
 
       @if (drawing()) {
         <div class="draw-hint">
-          <p>Click to add points. Double-click or Enter to finish.</p>
+          <p>Click to add a corner point. Click and drag to pull out a curve. Double-click or Enter to finish.</p>
           <div class="draw-actions">
             <button mat-flat-button (click)="finishPath()">Finish</button>
             <button mat-button (click)="cancelPath()">Cancel</button>
@@ -312,7 +312,11 @@
           }
 
           @if (sel.kind !== 'image') {
-            <p class="edit-hint">Drag a point to reshape. Click a faint dot to add a point. Select a point and press Delete (or double-click it) to remove it.</p>
+            <p class="edit-hint">Drag a point to reshape. Click a faint dot to add a point. Select a point to drag its curve handles, or press Delete (or double-click it) to remove it.</p>
+            <button mat-stroked-button type="button" [disabled]="!vertexPicked()" (click)="toggleVertexSmooth()"
+              matTooltip="Alt-click a point to do the same">
+              {{ vertexCurved() ? 'Make corner point' : 'Make smooth point' }}
+            </button>
           }
 
           @if (sel.kind === 'region') {
