@@ -27,7 +27,24 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import Konva from 'konva';
 import { v4 as uuidv4 } from 'uuid';
 import { catchError, map, Observable, of, switchMap } from 'rxjs';
-import { insertPoint, MapPoint, removePoint, segmentMidpoints } from './map-points';
+import {
+  dedupeTrailing,
+  dragHandle,
+  flattenCurve,
+  HandleKey,
+  hasHandles,
+  insertAtMidpoint,
+  isSmooth,
+  MapPoint,
+  removePoint,
+  sampleCurve,
+  segmentMidpoints,
+  setCorner,
+  setSmooth,
+  toBezierPoints,
+  translatePoints,
+  Vec,
+} from './map-points';
 import { SeriesMap, MapElement, ImageElement, PathElement, RegionElement } from '@shared/models/map.model';
 import { MapAsset } from '@shared/models/map-asset.model';
 import { Entity } from '@shared/models/entity.model';
@@ -214,6 +231,18 @@ export class MapEditorComponent implements OnDestroy {
   readonly selectedElement = computed(() =>
     this.elements().find(e => e.id === this.selectedId()) ?? null,
   );
+  /** The picked vertex of the selected path/region, or null. */
+  private readonly pickedPoint = computed(() => {
+    const el = this.selectedElement();
+    const i = this.selectedVertex();
+    return el && el.kind !== 'image' && i >= 0 && i < el.points.length ? el.points[i] : null;
+  });
+  readonly vertexPicked = computed(() => this.pickedPoint() !== null);
+  /** True when the picked vertex has curve handles (so the button offers "Corner"). */
+  readonly vertexCurved = computed(() => {
+    const p = this.pickedPoint();
+    return !!p && !!(p.hIn || p.hOut);
+  });
 
   // ----- Konva internals (live outside Angular's zone) -----
   private map?: SeriesMap;
@@ -225,13 +254,18 @@ export class MapEditorComponent implements OnDestroy {
   /** elementId -> { node, label } so we can move labels with their elements. */
   private nodes = new Map<string, { node: Konva.Node; label?: Konva.Text }>();
   private imageCache = new Map<string, HTMLImageElement>();
-  private draftPoints: { x: number; y: number }[] = [];
+  private draftPoints: MapPoint[] = [];
   private draftPreview: { x: number; y: number } | null = null;
   private draftLine?: Konva.Line;
   /** Vertex / midpoint handles for the selected path or region. */
   private handleGroup?: Konva.Group;
-  /** Index of the vertex picked for deletion, or -1. */
-  private selectedVertex = -1;
+  /** Bezier handles of the picked vertex. Kept apart from `handleGroup` so picking a vertex never rebuilds the node being pressed. */
+  private controlGroup?: Konva.Group;
+  /** Index of the vertex picked for deletion / curve editing, or -1. */
+  private readonly selectedVertex = signal(-1);
+  /** Pen drag in progress while drawing: the anchor being pulled out and where the press began. */
+  private penDrag: { index: number; start: Vec } | null = null;
+  private draftGuides?: Konva.Group;
 
   private stageReady = false;
   private destroyed = false;
@@ -309,19 +343,30 @@ export class MapEditorComponent implements OnDestroy {
     this.overlayLayer.add(this.transformer);
     this.handleGroup = new Konva.Group();
     this.overlayLayer.add(this.handleGroup);
+    this.controlGroup = new Konva.Group();
+    this.overlayLayer.add(this.controlGroup);
+    this.draftGuides = new Konva.Group({ listening: false });
+    this.overlayLayer.add(this.draftGuides);
 
-    // Click empty space: deselect (in select mode) or add a path point (draw mode).
+    // Click empty space: deselect (select mode).
     this.stage.on('click tap', e => {
-      if (this.mode() !== 'select') {
-        this.addDraftPoint();
-        return;
-      }
-      if (e.target === this.stage) this.select(null);
+      if (this.mode() === 'select' && e.target === this.stage) this.select(null);
     });
-    this.stage.on('mousemove', () => {
+    // Pen tool (draw mode): press to place an anchor, drag before releasing to pull out its curve handles.
+    this.stage.on('mousedown touchstart', () => {
+      if (this.mode() !== 'select') this.beginPenPoint();
+    });
+    this.stage.on('mousemove touchmove', () => {
       if (this.mode() === 'select') return;
-      this.draftPreview = this.pointerPos();
+      if (this.penDrag) {
+        this.dragPenHandle();
+      } else {
+        this.draftPreview = this.pointerPos();
+      }
       this.renderDraft();
+    });
+    this.stage.on('mouseup touchend mouseleave', () => {
+      this.penDrag = null;
     });
     this.stage.on('dblclick dbltap', () => {
       if (this.mode() !== 'select') this.finishPath();
@@ -457,6 +502,12 @@ export class MapEditorComponent implements OnDestroy {
     this.positionLabel(element.id);
   }
 
+  /** Konva line geometry for a path/region: sampled beziers once handles exist, else the tension spline. */
+  private lineGeometry(points: MapPoint[], closed: boolean, tension: number | undefined): { points: number[]; tension: number } {
+    if (hasHandles(points)) return { points: flattenCurve(points, closed), tension: 0 };
+    return { points: points.flatMap(p => [p.x, p.y]), tension: tension ?? 0 };
+  }
+
   private addPathNode(element: PathElement): void {
     const preset = this.registry.pathPreset(element.typeId);
     if (preset?.varyWidth && element.points.length >= 2) {
@@ -464,12 +515,12 @@ export class MapEditorComponent implements OnDestroy {
       return;
     }
 
-    const flat = element.points.flatMap(p => [p.x, p.y]);
+    const geometry = this.lineGeometry(element.points, false, element.tension);
     const line = new Konva.Line({
-      points: flat,
+      points: geometry.points,
       stroke: element.stroke,
       strokeWidth: element.strokeWidth,
-      tension: element.tension ?? 0,
+      tension: geometry.tension,
       ...(element.dash ? { dash: element.dash } : {}),
       lineCap: 'round',
       lineJoin: 'round',
@@ -486,8 +537,8 @@ export class MapEditorComponent implements OnDestroy {
       const dx = line.x();
       const dy = line.y();
       line.position({ x: 0, y: 0 });
-      const moved = element.points.map(p => ({ x: p.x + dx, y: p.y + dy }));
-      line.points(moved.flatMap(p => [p.x, p.y]));
+      const moved = translatePoints(element.points, dx, dy);
+      line.points(this.lineGeometry(moved, false, element.tension).points);
       this.updateElementModel(element.id, { points: moved });
       this.positionLabel(element.id);
       this.refreshHandles();
@@ -507,11 +558,11 @@ export class MapEditorComponent implements OnDestroy {
    * defined edge.
    */
   private addRegionNode(element: RegionElement): void {
-    const flat = element.points.flatMap(p => [p.x, p.y]);
+    const geometry = this.lineGeometry(element.points, true, element.tension);
     const line = new Konva.Line({
-      points: flat,
+      points: geometry.points,
       closed: true,
-      tension: element.tension ?? 0,
+      tension: geometry.tension,
       fill: this.rgba(element.fill, element.fillOpacity),
       stroke: this.rgba(element.stroke, element.strokeOpacity),
       strokeWidth: element.strokeWidth,
@@ -530,8 +581,8 @@ export class MapEditorComponent implements OnDestroy {
       const dx = line.x();
       const dy = line.y();
       line.position({ x: 0, y: 0 });
-      const moved = element.points.map(p => ({ x: p.x + dx, y: p.y + dy }));
-      line.points(moved.flatMap(p => [p.x, p.y]));
+      const moved = translatePoints(element.points, dx, dy);
+      line.points(this.lineGeometry(moved, true, element.tension).points);
       this.updateElementModel(element.id, { points: moved });
       this.positionLabel(element.id);
       this.refreshHandles();
@@ -563,13 +614,25 @@ export class MapEditorComponent implements OnDestroy {
    * on re-render.
    */
   private addVariableWidthPathNode(element: PathElement): void {
-    const pts = element.points;
+    const anchors = element.points;
     const baseHalf = element.strokeWidth / 2;
 
-    // Stable pseudo-random half-width per point, range 0.35×–1.65× base.
-    const halfWidths = pts.map((p, i) =>
+    // Stable pseudo-random half-width per anchor, range 0.35×–1.65× base.
+    const anchorHalf = anchors.map((p, i) =>
       baseHalf * (0.35 + (Math.sin(i * 2.399 + p.x * 0.017 + p.y * 0.023) * 0.5 + 0.5) * 1.3),
     );
+    // Bezier rivers are drawn through samples of the curve, with the width
+    // interpolated between anchors; otherwise the anchors are the samples.
+    const samples = hasHandles(anchors)
+      ? sampleCurve(anchors, false, 12)
+      : anchors.map((p, i) => ({ x: p.x, y: p.y, u: i }));
+    const pts = samples;
+    const halfWidths = samples.map(s => {
+      const i0 = Math.min(Math.floor(s.u), anchors.length - 1);
+      const i1 = Math.min(i0 + 1, anchors.length - 1);
+      const f = s.u - i0;
+      return anchorHalf[i0] * (1 - f) + anchorHalf[i1] * f;
+    });
 
     // Perpendicular unit normal at each point (averaged over neighbouring segments).
     const normals = pts.map((_, i) => {
@@ -638,7 +701,7 @@ export class MapEditorComponent implements OnDestroy {
       const dx = shape.x();
       const dy = shape.y();
       shape.position({ x: 0, y: 0 });
-      const moved = element.points.map(p => ({ x: p.x + dx, y: p.y + dy }));
+      const moved = translatePoints(element.points, dx, dy);
       this.updateElementModel(element.id, { points: moved });
       this.positionLabel(element.id);
       // Re-render so the offset polygons reflect the new coords.
@@ -724,14 +787,16 @@ export class MapEditorComponent implements OnDestroy {
     group.position({ x: 0, y: 0 });
     const target = this.editableTarget();
     if (!target) {
-      this.overlayLayer?.batchDraw();
+      this.refreshControls();
       return;
     }
     const { id, points, closed } = target;
     // Keep handles a constant on-screen size regardless of zoom.
     const inv = 1 / (this.stage?.scaleX() || 1);
+    // Copy edited live while a vertex is dragged; handles ride along unchanged.
+    const working = points.map(p => ({ ...p }));
 
-    for (const mid of segmentMidpoints(points, closed)) {
+    segmentMidpoints(points, closed).forEach(mid => {
       const add = new Konva.Circle({
         x: mid.point.x,
         y: mid.point.y,
@@ -746,18 +811,18 @@ export class MapEditorComponent implements OnDestroy {
       add.on('click tap', () => {
         const current = this.selectedElement();
         if (!current || current.kind === 'image' || current.id !== id) return;
-        this.commitPoints(id, insertPoint(current.points, mid.index, mid.point));
+        this.commitPoints(id, insertAtMidpoint(current.points, mid.index - 1));
       });
       this.setHandleCursor(add, 'copy');
       group.add(add);
-    }
+    });
 
     points.forEach((p, i) => {
       const vertex = new Konva.Circle({
         x: p.x,
         y: p.y,
         radius: 7 * inv,
-        fill: i === this.selectedVertex ? '#e53935' : '#1976d2',
+        fill: i === this.selectedVertex() ? '#e53935' : '#1976d2',
         stroke: '#ffffff',
         strokeWidth: 2 * inv,
         hitStrokeWidth: 12 * inv,
@@ -765,14 +830,20 @@ export class MapEditorComponent implements OnDestroy {
         name: 'handle-vertex',
       });
       vertex.on('mousedown touchstart', () => this.pickVertex(i));
+      vertex.on('click tap', e => {
+        // Alt-click toggles smooth / corner, like Illustrator's convert-anchor tool.
+        if ((e.evt as MouseEvent).altKey) this.zone.run(() => this.toggleVertexSmooth(i));
+      });
       vertex.on('dragmove', () => {
-        const current = this.liveHandlePoints(group);
-        if (current) this.previewPoints(id, current);
+        working[i] = { ...working[i], x: vertex.x(), y: vertex.y() };
+        this.previewPoints(id, working);
+        // The picked vertex's curve handles travel with it.
+        if (i === this.selectedVertex() && this.controlGroup) {
+          this.controlGroup.position({ x: vertex.x() - p.x, y: vertex.y() - p.y });
+        }
       });
       vertex.on('dragend', () => {
-        const current = this.liveHandlePoints(group);
-        if (!current) return;
-        this.updateElementModel(id, { points: current });
+        this.updateElementModel(id, { points: working });
         // Rebuild after Konva finishes with the dragged node. This also
         // re-renders variable-width rivers, which cannot be previewed live.
         setTimeout(() => {
@@ -787,16 +858,90 @@ export class MapEditorComponent implements OnDestroy {
       this.setHandleCursor(vertex, 'move');
       group.add(vertex);
     });
+    this.refreshControls();
+  }
+
+  /** Shows the bezier handles of the picked vertex; dragging one reshapes the curve through it. */
+  private refreshControls(): void {
+    const group = this.controlGroup;
+    if (!group) return;
+    group.destroyChildren();
+    group.position(this.handleGroup?.position() ?? { x: 0, y: 0 });
+    const target = this.editableTarget();
+    const i = this.selectedVertex();
+    if (!target || i < 0 || i >= target.points.length) {
+      this.overlayLayer?.batchDraw();
+      return;
+    }
+    const { id, points } = target;
+    const anchor = points[i];
+    const inv = 1 / (this.stage?.scaleX() || 1);
+    const wasSmooth = isSmooth(anchor);
+    const working = points.map(p => ({ ...p }));
+    const keys: HandleKey[] = ['hIn', 'hOut'];
+    const lines = new Map<HandleKey, Konva.Line>();
+    const dots = new Map<HandleKey, Konva.Circle>();
+
+    const sync = () => {
+      for (const key of keys) {
+        const h = working[i][key];
+        lines.get(key)?.points([anchor.x, anchor.y, anchor.x + (h?.x ?? 0), anchor.y + (h?.y ?? 0)]);
+        dots.get(key)?.position({ x: anchor.x + (h?.x ?? 0), y: anchor.y + (h?.y ?? 0) });
+      }
+    };
+
+    for (const key of keys) {
+      if (!anchor[key]) continue;
+      const line = new Konva.Line({ stroke: '#1976d2', strokeWidth: 1 * inv, listening: false });
+      const dot = new Konva.Circle({
+        radius: 5 * inv,
+        fill: '#ffffff',
+        stroke: '#1976d2',
+        strokeWidth: 2 * inv,
+        hitStrokeWidth: 12 * inv,
+        draggable: true,
+        name: 'handle-control',
+      });
+      lines.set(key, line);
+      dots.set(key, dot);
+      dot.on('dragmove', e => {
+        const independent = !!(e.evt as MouseEvent).altKey;
+        working[i] = dragHandle(working[i], key, { x: dot.x() - anchor.x, y: dot.y() - anchor.y }, independent, wasSmooth);
+        sync();
+        this.previewPoints(id, working);
+      });
+      dot.on('dragend', () => {
+        this.updateElementModel(id, { points: working });
+        setTimeout(() => {
+          if (!this.destroyed) this.zone.runOutsideAngular(() => this.renderElements());
+        });
+      });
+      this.setHandleCursor(dot, 'move');
+      group.add(line, dot);
+    }
+    sync();
     this.overlayLayer?.batchDraw();
   }
 
-  /** Marks a vertex as the target of Delete and recolours the handles in place. */
+  /** Marks a vertex as the target of Delete / curve editing and recolours the handles in place. */
   private pickVertex(index: number): void {
-    this.selectedVertex = index;
+    this.zone.run(() => this.selectedVertex.set(index));
     this.handleGroup?.find('.handle-vertex').forEach((v, i) =>
       (v as Konva.Circle).fill(i === index ? '#e53935' : '#1976d2'),
     );
-    this.overlayLayer?.batchDraw();
+    this.refreshControls();
+  }
+
+  /** Switches the picked vertex between a sharp corner and a smooth curve. */
+  toggleVertexSmooth(index = this.selectedVertex()): void {
+    const el = this.selectedElement();
+    if (!el || el.kind === 'image' || index < 0 || index >= el.points.length) return;
+    const closed = el.kind === 'region';
+    // A tension-smoothed outline becomes explicit handles first so it keeps its look.
+    const base = toBezierPoints(el.points, closed, el.tension ?? 0);
+    const p = base[index];
+    const next = p.hIn || p.hOut ? setCorner(base, index) : setSmooth(base, index, closed);
+    this.commitPoints(el.id, next, index);
   }
 
   private setHandleCursor(handle: Konva.Node, cursor: string): void {
@@ -804,26 +949,22 @@ export class MapEditorComponent implements OnDestroy {
     handle.on('mouseleave', () => this.stage && (this.stage.container().style.cursor = ''));
   }
 
-  /** Reads the current vertex handle positions, in point order. */
-  private liveHandlePoints(group: Konva.Group): MapPoint[] | null {
-    const verts = group.find('.handle-vertex');
-    if (!verts.length) return null;
-    return verts.map(v => ({ x: v.x(), y: v.y() }));
-  }
-
-  /** Live-updates a line/region while a vertex is dragged (rivers refresh on drop). */
+  /** Live-updates a line/region while a vertex or handle is dragged (rivers refresh on drop). */
   private previewPoints(id: string, points: MapPoint[]): void {
     const node = this.nodes.get(id)?.node;
-    if (node instanceof Konva.Line) {
-      node.points(points.flatMap(p => [p.x, p.y]));
+    const el = this.elements().find(e => e.id === id);
+    if (node instanceof Konva.Line && el && el.kind !== 'image') {
+      const geometry = this.lineGeometry(points, el.kind === 'region', el.tension);
+      node.points(geometry.points);
+      node.tension(geometry.tension);
       this.positionLabel(id);
       node.getLayer()?.batchDraw();
     }
   }
 
-  /** Applies a structural point change (add/remove) and redraws everything. */
-  private commitPoints(id: string, points: MapPoint[]): void {
-    this.selectedVertex = -1;
+  /** Applies a structural point change (add/remove/convert) and redraws everything. */
+  private commitPoints(id: string, points: MapPoint[], keepVertex = -1): void {
+    this.zone.run(() => this.selectedVertex.set(keepVertex));
     this.updateElementModel(id, { points });
     this.zone.runOutsideAngular(() => this.renderElements());
   }
@@ -832,13 +973,14 @@ export class MapEditorComponent implements OnDestroy {
   private followHandles(node: Konva.Node): void {
     if (!this.handleGroup || this.editableTarget()?.node !== node) return;
     this.handleGroup.position({ x: node.x(), y: node.y() });
+    this.controlGroup?.position({ x: node.x(), y: node.y() });
     this.overlayLayer?.batchDraw();
   }
 
   // ===================== Selection & mutation =====================
 
   select(id: string | null): void {
-    if (id !== this.selectedId()) this.selectedVertex = -1;
+    if (id !== this.selectedId()) this.selectedVertex.set(-1);
     this.selectedId.set(id);
     this.zone.runOutsideAngular(() => this.reattachTransformer());
   }
@@ -925,7 +1067,7 @@ export class MapEditorComponent implements OnDestroy {
   private deleteSelectedVertex(): void {
     const el = this.selectedElement();
     if (!el || el.kind === 'image') return;
-    const next = removePoint(el.points, this.selectedVertex, el.kind === 'region');
+    const next = removePoint(el.points, this.selectedVertex(), el.kind === 'region');
     if (next === el.points) return;
     this.commitPoints(el.id, next);
   }
@@ -953,7 +1095,7 @@ export class MapEditorComponent implements OnDestroy {
       this.elements.update(els =>
         els.map(e =>
           e.id === el.id
-            ? { ...e, points: (e as PathElement).points.map(p => ({ x: p.x + dx, y: p.y + dy })) }
+            ? { ...e, points: translatePoints((e as PathElement).points, dx, dy) }
             : e,
         ),
       );
@@ -985,24 +1127,41 @@ export class MapEditorComponent implements OnDestroy {
     });
   }
 
-  private addDraftPoint(): void {
+  private beginPenPoint(): void {
     const pos = this.pointerPos();
     if (!pos) return;
-    this.draftPoints.push(pos);
+    this.draftPoints.push({ x: pos.x, y: pos.y });
+    this.penDrag = { index: this.draftPoints.length - 1, start: pos };
+    this.draftPreview = null;
     this.renderDraft();
+  }
+
+  /** While the pointer is held, pulls symmetric handles out of the anchor just placed. */
+  private dragPenHandle(): void {
+    const drag = this.penDrag;
+    const pos = this.pointerPos();
+    const anchor = drag && this.draftPoints[drag.index];
+    if (!drag || !pos || !anchor) return;
+    const v = { x: pos.x - drag.start.x, y: pos.y - drag.start.y };
+    // A press that barely moves stays a corner point.
+    if (Math.hypot(v.x, v.y) * (this.stage?.scaleX() || 1) < 4) return;
+    anchor.hOut = v;
+    anchor.hIn = { x: -v.x, y: -v.y };
   }
 
   finishPath(): void {
     const pathPreset = this.registry.pathPreset(this.mode());
     const regionPreset = this.registry.regionPreset(this.mode());
     let element: MapElement | null = null;
-    if (pathPreset && this.draftPoints.length >= 2) {
+    // A double-click places two anchors on the same spot; keep only the first.
+    const drawn = dedupeTrailing(this.draftPoints, 4 / (this.stage?.scaleX() || 1));
+    if (pathPreset && drawn.length >= 2) {
       const path = this.registry.createPathElement(uuidv4(), pathPreset);
-      path.points = this.draftPoints.slice();
+      path.points = drawn;
       element = path;
-    } else if (regionPreset && this.draftPoints.length >= 3) {
+    } else if (regionPreset && drawn.length >= 3) {
       const region = this.registry.createRegionElement(uuidv4(), regionPreset);
-      region.points = this.draftPoints.slice();
+      region.points = drawn;
       element = region;
     }
     if (element) {
@@ -1022,8 +1181,10 @@ export class MapEditorComponent implements OnDestroy {
     this.drawing.set(false);
     this.draftPoints = [];
     this.draftPreview = null;
+    this.penDrag = null;
     this.draftLine?.destroy();
     this.draftLine = undefined;
+    this.draftGuides?.destroyChildren();
     this.zone.runOutsideAngular(() => {
       this.stage?.draggable(true);
       this.elementLayer?.listening(true);
@@ -1036,9 +1197,10 @@ export class MapEditorComponent implements OnDestroy {
     const pathPreset = this.registry.pathPreset(this.mode());
     const regionPreset = this.registry.regionPreset(this.mode());
     if (!pathPreset && !regionPreset) return;
-    const pts = [...this.draftPoints];
+    const pts: MapPoint[] = [...this.draftPoints];
     if (this.draftPreview) pts.push(this.draftPreview);
-    const flat = pts.flatMap(p => [p.x, p.y]);
+    const curved = hasHandles(pts);
+    const flat = curved ? flattenCurve(pts, !!regionPreset) : pts.flatMap(p => [p.x, p.y]);
     if (!this.draftLine) {
       this.draftLine = new Konva.Line(
         regionPreset
@@ -1066,7 +1228,35 @@ export class MapEditorComponent implements OnDestroy {
       this.overlayLayer.add(this.draftLine);
     }
     this.draftLine.points(flat);
+    this.draftLine.tension(curved ? 0 : (regionPreset ?? pathPreset)!.tension);
+    this.renderDraftGuides();
     this.overlayLayer.batchDraw();
+  }
+
+  /** Draws the handles of the anchor being pulled out, as the pen tool does. */
+  private renderDraftGuides(): void {
+    const guides = this.draftGuides;
+    if (!guides) return;
+    guides.destroyChildren();
+    const drag = this.penDrag;
+    const anchor = drag && this.draftPoints[drag.index];
+    if (!anchor?.hOut || !anchor.hIn) return;
+    const inv = 1 / (this.stage?.scaleX() || 1);
+    guides.add(new Konva.Line({
+      points: [anchor.x + anchor.hIn.x, anchor.y + anchor.hIn.y, anchor.x + anchor.hOut.x, anchor.y + anchor.hOut.y],
+      stroke: '#1976d2',
+      strokeWidth: 1 * inv,
+    }));
+    for (const h of [anchor.hIn, anchor.hOut]) {
+      guides.add(new Konva.Circle({
+        x: anchor.x + h.x,
+        y: anchor.y + h.y,
+        radius: 4 * inv,
+        fill: '#ffffff',
+        stroke: '#1976d2',
+        strokeWidth: 1.5 * inv,
+      }));
+    }
   }
 
   // ===================== Asset palette =====================
@@ -1468,7 +1658,7 @@ export class MapEditorComponent implements OnDestroy {
   private restoreHistory(json: string): void {
     this.historyBase = json;
     this.lastHistoryMs = 0;
-    this.selectedVertex = -1;
+    this.selectedVertex.set(-1);
     const restored = JSON.parse(json) as MapElement[];
     this.elements.set(restored);
     if (this.selectedId() && !restored.some(e => e.id === this.selectedId())) this.selectedId.set(null);
@@ -1634,7 +1824,7 @@ export class MapEditorComponent implements OnDestroy {
     const step = e.shiftKey ? 10 : 1;
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
-      if (this.selectedVertex >= 0) {
+      if (this.selectedVertex() >= 0) {
         this.zone.run(() => this.deleteSelectedVertex());
       } else {
         this.zone.run(() => this.deleteSelected());

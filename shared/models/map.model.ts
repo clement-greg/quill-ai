@@ -45,10 +45,25 @@ export interface ImageElement extends BaseElement {
   entityId?: string;
 }
 
+/**
+ * An anchor on a path or region. Without `hIn`/`hOut` it is a corner (or is
+ * smoothed by the element's `tension`). Handles are offsets from the anchor,
+ * as in a vector pen tool; when any anchor of an element has one, the whole
+ * outline is drawn as cubic beziers and `tension` is ignored.
+ */
+export interface MapPathPoint {
+  x: number;
+  y: number;
+  /** Incoming control handle, relative to the anchor. */
+  hIn?: { x: number; y: number };
+  /** Outgoing control handle, relative to the anchor. */
+  hOut?: { x: number; y: number };
+}
+
 /** A multi-point line for rivers, roads, borders, etc. */
 export interface PathElement extends BaseElement {
   kind: 'path';
-  points: { x: number; y: number }[];
+  points: MapPathPoint[];
   stroke: string;
   strokeWidth: number;
   /** Konva line tension; > 0 renders a smooth curve (rivers). */
@@ -64,7 +79,7 @@ export interface PathElement extends BaseElement {
  */
 export interface RegionElement extends BaseElement {
   kind: 'region';
-  points: { x: number; y: number }[];
+  points: MapPathPoint[];
   /** Interior + border colour (hex). */
   fill: string;
   /** Interior opacity 0–1 (regions are mostly transparent inside). */
