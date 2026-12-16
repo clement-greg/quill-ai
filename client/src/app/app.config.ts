@@ -44,7 +44,7 @@ const routes: Routes = [
   { path: 'entities/:id', component: EntityPageComponent, canActivate: [authGuard] },
   { path: 'series/:seriesId/maps', component: MapListComponent, canActivate: [authGuard] },
   { path: 'maps', component: MapListComponent, canActivate: [authGuard] },
-  { path: 'maps/:id', component: MapEditorComponent, canActivate: [authGuard] },
+  { path: 'maps/:id', component: MapEditorComponent, canActivate: [authGuard], canDeactivate: [(c: MapEditorComponent) => c.confirmLeave()] },
   { path: 'thoughts', component: ThoughtsComponent, canActivate: [authGuard] },
   { path: 'tasks', component: TasksComponent, canActivate: [authGuard] },
   { path: 'home', component: Home, canActivate: [authGuard] },

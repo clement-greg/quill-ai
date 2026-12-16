@@ -26,6 +26,8 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import Konva from 'konva';
 import { v4 as uuidv4 } from 'uuid';
+import { catchError, map, Observable, of, switchMap } from 'rxjs';
+import { insertPoint, MapPoint, removePoint, segmentMidpoints } from './map-points';
 import { SeriesMap, MapElement, ImageElement, PathElement, RegionElement } from '@shared/models/map.model';
 import { MapAsset } from '@shared/models/map-asset.model';
 import { Entity } from '@shared/models/entity.model';
@@ -41,7 +43,7 @@ import {
   ImageGenSource,
 } from '@app/features/entities/entity-edit/image-gen-dialog';
 
-type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
 /** Presentation order for the stamp palette, persisted per series in localStorage. */
 interface PaletteLayout {
@@ -226,9 +228,12 @@ export class MapEditorComponent implements OnDestroy {
   private draftPoints: { x: number; y: number }[] = [];
   private draftPreview: { x: number; y: number } | null = null;
   private draftLine?: Konva.Line;
+  /** Vertex / midpoint handles for the selected path or region. */
+  private handleGroup?: Konva.Group;
+  /** Index of the vertex picked for deletion, or -1. */
+  private selectedVertex = -1;
 
   private stageReady = false;
-  private saveTimer?: ReturnType<typeof setTimeout>;
   private destroyed = false;
   private lastThumbnailMs = 0;
   private readonly THUMBNAIL_INTERVAL_MS = 30_000;
@@ -241,6 +246,7 @@ export class MapEditorComponent implements OnDestroy {
           this.map = map;
           this.title.set(map.title);
           this.elements.set(map.elements ?? []);
+          this.historyBase = JSON.stringify(this.elements());
           this.bgColor.set(map.background.color);
           this.gridSize.set(map.background.gridSize ?? 0);
           this.bgImageUrl.set(map.background.imageUrl ?? null);
@@ -265,13 +271,14 @@ export class MapEditorComponent implements OnDestroy {
     afterNextRender(() => {
       this.zone.runOutsideAngular(() => this.buildStage());
       document.addEventListener('keydown', this.onKeyDown);
+      window.addEventListener('beforeunload', this.onBeforeUnload);
     });
   }
 
   ngOnDestroy(): void {
     this.destroyed = true;
-    if (this.saveTimer) clearTimeout(this.saveTimer);
     document.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('beforeunload', this.onBeforeUnload);
     this.stage?.destroy();
     this.headerService.clearAll();
   }
@@ -300,6 +307,8 @@ export class MapEditorComponent implements OnDestroy {
         newBox.width < 16 || newBox.height < 16 ? oldBox : newBox,
     });
     this.overlayLayer.add(this.transformer);
+    this.handleGroup = new Konva.Group();
+    this.overlayLayer.add(this.handleGroup);
 
     // Click empty space: deselect (in select mode) or add a path point (draw mode).
     this.stage.on('click tap', e => {
@@ -469,7 +478,10 @@ export class MapEditorComponent implements OnDestroy {
       name: element.id,
     });
     line.on('click tap', () => this.zone.run(() => this.select(element.id)));
-    line.on('dragmove', () => this.positionLabel(element.id));
+    line.on('dragmove', () => {
+      this.positionLabel(element.id);
+      this.followHandles(line);
+    });
     line.on('dragend', () => {
       const dx = line.x();
       const dy = line.y();
@@ -478,6 +490,7 @@ export class MapEditorComponent implements OnDestroy {
       line.points(moved.flatMap(p => [p.x, p.y]));
       this.updateElementModel(element.id, { points: moved });
       this.positionLabel(element.id);
+      this.refreshHandles();
     });
 
     this.elementLayer!.add(line);
@@ -509,7 +522,10 @@ export class MapEditorComponent implements OnDestroy {
     });
     line.setAttr('isRegion', true);
     line.on('click tap', () => this.zone.run(() => this.select(element.id)));
-    line.on('dragmove', () => this.positionLabel(element.id));
+    line.on('dragmove', () => {
+      this.positionLabel(element.id);
+      this.followHandles(line);
+    });
     line.on('dragend', () => {
       const dx = line.x();
       const dy = line.y();
@@ -518,6 +534,7 @@ export class MapEditorComponent implements OnDestroy {
       line.points(moved.flatMap(p => [p.x, p.y]));
       this.updateElementModel(element.id, { points: moved });
       this.positionLabel(element.id);
+      this.refreshHandles();
     });
 
     this.elementLayer!.add(line);
@@ -613,7 +630,10 @@ export class MapEditorComponent implements OnDestroy {
     });
 
     shape.on('click tap', () => this.zone.run(() => this.select(element.id)));
-    shape.on('dragmove', () => this.positionLabel(element.id));
+    shape.on('dragmove', () => {
+      this.positionLabel(element.id);
+      this.followHandles(shape);
+    });
     shape.on('dragend', () => {
       const dx = shape.x();
       const dy = shape.y();
@@ -681,12 +701,144 @@ export class MapEditorComponent implements OnDestroy {
     } else {
       this.transformer?.nodes([]);
     }
+    this.refreshHandles();
+    this.overlayLayer?.batchDraw();
+  }
+
+  // ===================== Vertex handles =====================
+
+  /** The selected path/region node and its points, or null when nothing is editable. */
+  private editableTarget(): { id: string; node: Konva.Node; points: MapPoint[]; closed: boolean } | null {
+    const el = this.selectedElement();
+    if (!el || el.kind === 'image' || this.mode() !== 'select') return null;
+    const entry = this.nodes.get(el.id);
+    if (!entry) return null;
+    return { id: el.id, node: entry.node, points: el.points, closed: el.kind === 'region' };
+  }
+
+  /** Rebuilds the draggable vertex handles (and add-point midpoints) for the selection. */
+  private refreshHandles(): void {
+    const group = this.handleGroup;
+    if (!group) return;
+    group.destroyChildren();
+    group.position({ x: 0, y: 0 });
+    const target = this.editableTarget();
+    if (!target) {
+      this.overlayLayer?.batchDraw();
+      return;
+    }
+    const { id, points, closed } = target;
+    // Keep handles a constant on-screen size regardless of zoom.
+    const inv = 1 / (this.stage?.scaleX() || 1);
+
+    for (const mid of segmentMidpoints(points, closed)) {
+      const add = new Konva.Circle({
+        x: mid.point.x,
+        y: mid.point.y,
+        radius: 5 * inv,
+        fill: '#ffffff',
+        opacity: 0.7,
+        stroke: '#1976d2',
+        strokeWidth: 1.5 * inv,
+        hitStrokeWidth: 12 * inv,
+        name: 'handle-add',
+      });
+      add.on('click tap', () => {
+        const current = this.selectedElement();
+        if (!current || current.kind === 'image' || current.id !== id) return;
+        this.commitPoints(id, insertPoint(current.points, mid.index, mid.point));
+      });
+      this.setHandleCursor(add, 'copy');
+      group.add(add);
+    }
+
+    points.forEach((p, i) => {
+      const vertex = new Konva.Circle({
+        x: p.x,
+        y: p.y,
+        radius: 7 * inv,
+        fill: i === this.selectedVertex ? '#e53935' : '#1976d2',
+        stroke: '#ffffff',
+        strokeWidth: 2 * inv,
+        hitStrokeWidth: 12 * inv,
+        draggable: true,
+        name: 'handle-vertex',
+      });
+      vertex.on('mousedown touchstart', () => this.pickVertex(i));
+      vertex.on('dragmove', () => {
+        const current = this.liveHandlePoints(group);
+        if (current) this.previewPoints(id, current);
+      });
+      vertex.on('dragend', () => {
+        const current = this.liveHandlePoints(group);
+        if (!current) return;
+        this.updateElementModel(id, { points: current });
+        // Rebuild after Konva finishes with the dragged node. This also
+        // re-renders variable-width rivers, which cannot be previewed live.
+        setTimeout(() => {
+          if (!this.destroyed) this.zone.runOutsideAngular(() => this.renderElements());
+        });
+      });
+      vertex.on('dblclick dbltap', () => {
+        const current = this.selectedElement();
+        if (!current || current.kind === 'image' || current.id !== id) return;
+        this.commitPoints(id, removePoint(current.points, i, closed));
+      });
+      this.setHandleCursor(vertex, 'move');
+      group.add(vertex);
+    });
+    this.overlayLayer?.batchDraw();
+  }
+
+  /** Marks a vertex as the target of Delete and recolours the handles in place. */
+  private pickVertex(index: number): void {
+    this.selectedVertex = index;
+    this.handleGroup?.find('.handle-vertex').forEach((v, i) =>
+      (v as Konva.Circle).fill(i === index ? '#e53935' : '#1976d2'),
+    );
+    this.overlayLayer?.batchDraw();
+  }
+
+  private setHandleCursor(handle: Konva.Node, cursor: string): void {
+    handle.on('mouseenter', () => this.stage && (this.stage.container().style.cursor = cursor));
+    handle.on('mouseleave', () => this.stage && (this.stage.container().style.cursor = ''));
+  }
+
+  /** Reads the current vertex handle positions, in point order. */
+  private liveHandlePoints(group: Konva.Group): MapPoint[] | null {
+    const verts = group.find('.handle-vertex');
+    if (!verts.length) return null;
+    return verts.map(v => ({ x: v.x(), y: v.y() }));
+  }
+
+  /** Live-updates a line/region while a vertex is dragged (rivers refresh on drop). */
+  private previewPoints(id: string, points: MapPoint[]): void {
+    const node = this.nodes.get(id)?.node;
+    if (node instanceof Konva.Line) {
+      node.points(points.flatMap(p => [p.x, p.y]));
+      this.positionLabel(id);
+      node.getLayer()?.batchDraw();
+    }
+  }
+
+  /** Applies a structural point change (add/remove) and redraws everything. */
+  private commitPoints(id: string, points: MapPoint[]): void {
+    this.selectedVertex = -1;
+    this.updateElementModel(id, { points });
+    this.zone.runOutsideAngular(() => this.renderElements());
+  }
+
+  /** Moves the handles with an element that is mid-drag. */
+  private followHandles(node: Konva.Node): void {
+    if (!this.handleGroup || this.editableTarget()?.node !== node) return;
+    this.handleGroup.position({ x: node.x(), y: node.y() });
     this.overlayLayer?.batchDraw();
   }
 
   // ===================== Selection & mutation =====================
 
   select(id: string | null): void {
+    if (id !== this.selectedId()) this.selectedVertex = -1;
     this.selectedId.set(id);
     this.zone.runOutsideAngular(() => this.reattachTransformer());
   }
@@ -764,10 +916,18 @@ export class MapEditorComponent implements OnDestroy {
     const swap = idx + dir;
     if (idx < 0 || swap < 0 || swap >= ordered.length) return;
     [ordered[idx], ordered[swap]] = [ordered[swap], ordered[idx]];
-    ordered.forEach((e, i) => (e.z = i));
-    this.elements.set(ordered);
+    this.elements.set(ordered.map((e, i) => ({ ...e, z: i } as MapElement)));
     this.markDirty();
     this.zone.runOutsideAngular(() => this.renderElements());
+  }
+
+  /** Removes the picked vertex from the selected path/region (keeps the minimum point count). */
+  private deleteSelectedVertex(): void {
+    const el = this.selectedElement();
+    if (!el || el.kind === 'image') return;
+    const next = removePoint(el.points, this.selectedVertex, el.kind === 'region');
+    if (next === el.points) return;
+    this.commitPoints(el.id, next);
   }
 
   deleteSelected(): void {
@@ -818,7 +978,11 @@ export class MapEditorComponent implements OnDestroy {
     this.drawing.set(true);
     this.draftPoints = [];
     this.draftPreview = null;
-    this.zone.runOutsideAngular(() => this.stage?.draggable(false));
+    this.zone.runOutsideAngular(() => {
+      this.stage?.draggable(false);
+      // Existing elements must not swallow clicks while drawing over them.
+      this.elementLayer?.listening(false);
+    });
   }
 
   private addDraftPoint(): void {
@@ -862,6 +1026,7 @@ export class MapEditorComponent implements OnDestroy {
     this.draftLine = undefined;
     this.zone.runOutsideAngular(() => {
       this.stage?.draggable(true);
+      this.elementLayer?.listening(true);
       this.overlayLayer?.batchDraw();
     });
   }
@@ -1207,6 +1372,7 @@ export class MapEditorComponent implements OnDestroy {
     const clamped = Math.min(4, Math.max(0.1, next));
     this.stage.scale({ x: clamped, y: clamped });
     this.stage.position({ x: pointer.x - mousePoint.x * clamped, y: pointer.y - mousePoint.y * clamped });
+    this.refreshHandles();
     this.stage.batchDraw();
   }
 
@@ -1219,6 +1385,7 @@ export class MapEditorComponent implements OnDestroy {
     const scale = Math.min(sw / this.map.width, sh / this.map.height) * 0.95;
     this.stage.scale({ x: scale, y: scale });
     this.stage.position({ x: (sw - this.map.width * scale) / 2, y: (sh - this.map.height * scale) / 2 });
+    this.refreshHandles();
     this.stage.batchDraw();
   }
 
@@ -1246,77 +1413,161 @@ export class MapEditorComponent implements OnDestroy {
 
   // ===================== Persistence =====================
 
-  private markDirty(): void {
-    if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveStatus.set('saving');
-    this.saveTimer = setTimeout(() => this.save(), 800);
+  // ===================== Undo / redo =====================
+
+  private static readonly HISTORY_LIMIT = 100;
+  /** Edits closer together than this (slider drags, typing) share one undo step. */
+  private static readonly HISTORY_MERGE_MS = 400;
+  /** JSON of the elements as of the last recorded change. */
+  private historyBase = '[]';
+  private undoStack: string[] = [];
+  private redoStack: string[] = [];
+  private lastHistoryMs = 0;
+  readonly canUndo = signal(false);
+  readonly canRedo = signal(false);
+
+  /** Records the state before the change that just happened. Call from markDirty. */
+  private recordHistory(): void {
+    const current = JSON.stringify(this.elements());
+    if (current === this.historyBase) return;
+    const now = Date.now();
+    if (now - this.lastHistoryMs > MapEditorComponent.HISTORY_MERGE_MS || !this.undoStack.length) {
+      this.undoStack.push(this.historyBase);
+      if (this.undoStack.length > MapEditorComponent.HISTORY_LIMIT) this.undoStack.shift();
+    }
+    this.lastHistoryMs = now;
+    this.historyBase = current;
+    this.redoStack = [];
+    this.canUndo.set(true);
+    this.canRedo.set(false);
   }
 
-  private save(): void {
-    if (!this.map || this.destroyed) return;
-    const updated: SeriesMap = {
-      ...this.map,
-      title: this.title().trim() || 'Untitled Map',
-      elements: this.elements(),
-      background: {
-        ...this.map.background,
-        kind: this.bgImageUrl() ? 'image' : 'color',
-        color: this.bgColor(),
-        gridSize: this.gridSize(),
-        imageUrl: this.bgImageUrl() ?? undefined,
-      },
-    };
-    this.mapService.update(updated).subscribe({
+  undo(): void {
+    // Mid-draw: step back one draft point instead.
+    if (this.mode() !== 'select') {
+      if (this.draftPoints.length) {
+        this.draftPoints.pop();
+        this.zone.runOutsideAngular(() => this.renderDraft());
+      }
+      return;
+    }
+    const prev = this.undoStack.pop();
+    if (prev === undefined) return;
+    this.redoStack.push(this.historyBase);
+    this.restoreHistory(prev);
+  }
+
+  redo(): void {
+    if (this.mode() !== 'select') return;
+    const next = this.redoStack.pop();
+    if (next === undefined) return;
+    this.undoStack.push(this.historyBase);
+    this.restoreHistory(next);
+  }
+
+  private restoreHistory(json: string): void {
+    this.historyBase = json;
+    this.lastHistoryMs = 0;
+    this.selectedVertex = -1;
+    const restored = JSON.parse(json) as MapElement[];
+    this.elements.set(restored);
+    if (this.selectedId() && !restored.some(e => e.id === this.selectedId())) this.selectedId.set(null);
+    this.canUndo.set(this.undoStack.length > 0);
+    this.canRedo.set(this.redoStack.length > 0);
+    this.unsaved = true;
+    this.editVersion++;
+    this.saveStatus.set('dirty');
+    this.zone.runOutsideAngular(() => this.renderElements());
+  }
+
+  private markDirty(): void {
+    this.recordHistory();
+    this.unsaved = true;
+    this.editVersion++;
+    this.saveStatus.set('dirty');
+  }
+
+  private unsaved = false;
+  private editVersion = 0;
+
+  /** True when there are edits that haven't been saved. */
+  hasUnsavedChanges(): boolean {
+    return this.unsaved;
+  }
+
+  /** Route guard hook: confirms before leaving with unsaved edits. */
+  confirmLeave(): boolean {
+    return !this.hasUnsavedChanges() || confirm('You have unsaved changes to this map. Leave without saving?');
+  }
+
+  private onBeforeUnload = (e: BeforeUnloadEvent) => {
+    if (this.hasUnsavedChanges()) e.preventDefault();
+  };
+
+  save(): void {
+    if (!this.map || this.destroyed || this.saveStatus() === 'saving') return;
+    this.saveStatus.set('saving');
+    const savedAt = this.editVersion;
+    const base = this.map;
+    // Capture synchronously so the preview matches exactly what is being saved.
+    const snapshot = this.zone.runOutsideAngular(() => this.capturePreview());
+
+    this.uploadPreview(snapshot).pipe(
+      switchMap(thumbnailUrl => {
+        const updated: SeriesMap = {
+          ...base,
+          ...(thumbnailUrl ? { thumbnailUrl } : {}),
+          title: this.title().trim() || 'Untitled Map',
+          elements: this.elements(),
+          background: {
+            ...base.background,
+            kind: this.bgImageUrl() ? 'image' : 'color',
+            color: this.bgColor(),
+            gridSize: this.gridSize(),
+            imageUrl: this.bgImageUrl() ?? undefined,
+          },
+        };
+        return this.mapService.update(updated);
+      }),
+    ).subscribe({
       next: saved => {
         this.map = saved;
-        this.saveStatus.set('saved');
+        // Edits made while the request was in flight stay unsaved.
+        if (savedAt === this.editVersion) {
+          this.unsaved = false;
+          this.saveStatus.set('saved');
+        } else {
+          this.saveStatus.set('dirty');
+        }
       },
       error: () => this.saveStatus.set('error'),
     });
   }
 
-  readonly savingPreview = signal(false);
-
-  /** Deselects everything, captures a clean snapshot, uploads it as the map thumbnail. */
-  savePreview(): void {
-    if (this.savingPreview()) return;
-    this.savingPreview.set(true);
-
-    this.zone.runOutsideAngular(() => {
-      // Hide selection handles and overlay for a clean capture.
-      this.transformer?.hide();
-      this.overlayLayer?.hide();
-      this.elementLayer?.batchDraw();
-
-      const dataUrl = this.captureSnapshot(0.8);
-
+  /** Renders a clean (no handles/overlay) image of the whole map, or null if unavailable. */
+  private capturePreview(): string | null {
+    this.transformer?.hide();
+    this.overlayLayer?.hide();
+    this.elementLayer?.batchDraw();
+    try {
+      return this.captureSnapshot(0.8);
+    } finally {
       this.transformer?.show();
       this.overlayLayer?.show();
       this.elementLayer?.batchDraw();
+    }
+  }
 
-      if (!dataUrl) {
-        this.zone.run(() => this.savingPreview.set(false));
-        return;
-      }
-
-      const blob = this.dataUrlToBlob(dataUrl);
-      const file = new File([blob], 'map-snapshot.png', { type: 'image/png' });
-      const formData = new FormData();
-      formData.append('file', file);
-      this.zone.run(() => {
-        this.http.post<{ url: string; thumbnailUrl: string }>('/api/upload?thumbSize=1600', formData).subscribe({
-          next: ({ thumbnailUrl }) => {
-            if (!this.map) return;
-            const withThumb: SeriesMap = { ...this.map, thumbnailUrl };
-            this.mapService.update(withThumb).subscribe({
-              next: saved => { this.map = saved; this.savingPreview.set(false); },
-              error: () => this.savingPreview.set(false),
-            });
-          },
-          error: () => this.savingPreview.set(false),
-        });
-      });
-    });
+  /** Uploads the preview and emits its thumbnail URL; emits undefined (so the save still goes through) if there is none or it fails. */
+  private uploadPreview(dataUrl: string | null): Observable<string | undefined> {
+    if (!dataUrl) return of(undefined);
+    const file = new File([this.dataUrlToBlob(dataUrl)], 'map-snapshot.png', { type: 'image/png' });
+    const formData = new FormData();
+    formData.append('file', file);
+    return this.http.post<{ url: string; thumbnailUrl: string }>('/api/upload?thumbSize=1600', formData).pipe(
+      map(res => res.thumbnailUrl as string | undefined),
+      catchError(() => of(undefined)),
+    );
   }
 
   /** Renders the full logical map to a data URL at the given pixel ratio,
@@ -1364,11 +1615,30 @@ export class MapEditorComponent implements OnDestroy {
     // Don't hijack typing in inputs.
     const tag = (e.target as HTMLElement)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      this.zone.run(() => this.save());
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      this.zone.run(() => (e.shiftKey ? this.redo() : this.undo()));
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      this.zone.run(() => this.redo());
+      return;
+    }
     if (!this.selectedId()) return;
     const step = e.shiftKey ? 10 : 1;
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
-      this.zone.run(() => this.deleteSelected());
+      if (this.selectedVertex >= 0) {
+        this.zone.run(() => this.deleteSelectedVertex());
+      } else {
+        this.zone.run(() => this.deleteSelected());
+      }
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       this.zone.run(() => this.nudgeSelected(0, -step));

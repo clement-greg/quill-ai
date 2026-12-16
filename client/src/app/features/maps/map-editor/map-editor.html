@@ -32,22 +32,26 @@
              (change)="onGridSize(+$any($event.target).value)" aria-label="Grid size in pixels" />
     </label>
 
+    <button mat-icon-button (click)="undo()" [disabled]="!canUndo() && !drawing()" aria-label="Undo" matTooltip="Undo (Ctrl/Cmd+Z)">
+      <mat-icon>undo</mat-icon>
+    </button>
+    <button mat-icon-button (click)="redo()" [disabled]="!canRedo()" aria-label="Redo" matTooltip="Redo (Ctrl/Cmd+Shift+Z)">
+      <mat-icon>redo</mat-icon>
+    </button>
+
     <button mat-stroked-button (click)="resetView()">
       <mat-icon>fit_screen</mat-icon> Fit
     </button>
 
-    <button mat-stroked-button (click)="savePreview()" [disabled]="savingPreview()"
-            aria-label="Save preview image" matTooltip="Capture a clean preview image for the map list">
-      @if (savingPreview()) {
-        <mat-spinner diameter="16" />
-      } @else {
-        <mat-icon>photo_camera</mat-icon>
-      }
-      Save preview
+    <button mat-flat-button (click)="save()"
+            [disabled]="saveStatus() === 'saving' || saveStatus() === 'idle' || saveStatus() === 'saved'"
+            matTooltip="Save (Ctrl/Cmd+S)">
+      <mat-icon>save</mat-icon> Save
     </button>
 
     <span class="save-status" aria-live="polite">
       @switch (saveStatus()) {
+        @case ('dirty') { Unsaved changes }
         @case ('saving') { Saving… }
         @case ('saved') { Saved }
         @case ('error') { <span class="save-error">Save failed</span> }
@@ -305,6 +309,10 @@
                 <mat-hint>No Place entities in this series yet.</mat-hint>
               }
             </mat-form-field>
+          }
+
+          @if (sel.kind !== 'image') {
+            <p class="edit-hint">Drag a point to reshape. Click a faint dot to add a point. Select a point and press Delete (or double-click it) to remove it.</p>
           }
 
           @if (sel.kind === 'region') {
