@@ -492,3 +492,9 @@
     input[type='range'] { flex: 1 1 auto; min-width: 0; max-width: 60%; }
   }
 }
+
+.edit-hint {
+  font-size: 0.8rem;
+  margin: 8px 0;
+  color: var(--mat-sys-on-surface-variant, #49454f);
+}
