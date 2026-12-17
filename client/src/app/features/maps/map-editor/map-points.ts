@@ -244,3 +244,22 @@ export function sampleCurve(points: MapPoint[], closed: boolean, steps = 16): Cu
 export function flattenCurve(points: MapPoint[], closed: boolean, steps = 16): number[] {
   return sampleCurve(points, closed, steps).flatMap(s => [s.x, s.y]);
 }
+
+/** The point halfway along a polyline by arc length (the lone point, or the origin, when it has no length). */
+export function pointAtHalfLength(pts: Vec[]): Vec {
+  if (pts.length === 0) return { x: 0, y: 0 };
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += len({ x: pts[i].x - pts[i - 1].x, y: pts[i].y - pts[i - 1].y });
+  let remaining = total / 2;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const seg = len({ x: b.x - a.x, y: b.y - a.y });
+    if (seg > 0 && remaining <= seg) {
+      const t = remaining / seg;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    }
+    remaining -= seg;
+  }
+  return { x: pts[0].x, y: pts[0].y };
+}
