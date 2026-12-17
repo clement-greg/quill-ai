@@ -9,6 +9,7 @@ import {
   insertPoint,
   isSmooth,
   minPoints,
+  pointAtHalfLength,
   removePoint,
   sampleCurve,
   segmentMidpoints,
@@ -206,6 +207,27 @@ describe('map-points', () => {
         expect(isSmooth(out[2])).toBe(true);
         expect(wave[1]).toEqual({ x: 10, y: 10 });
       });
+    });
+  });
+
+  describe('pointAtHalfLength', () => {
+    it('returns the origin for no points and the point itself for one', () => {
+      expect(pointAtHalfLength([])).toEqual({ x: 0, y: 0 });
+      expect(pointAtHalfLength([{ x: 4, y: 5 }])).toEqual({ x: 4, y: 5 });
+    });
+
+    it('finds the middle of a straight line', () => {
+      expect(pointAtHalfLength([{ x: 0, y: 0 }, { x: 10, y: 0 }])).toEqual({ x: 5, y: 0 });
+    });
+
+    it('measures by arc length, not by point count', () => {
+      // 0→10 then a long leg 10→40: total 40, halfway is at x = 20.
+      expect(pointAtHalfLength([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 40, y: 0 }])).toEqual({ x: 20, y: 0 });
+    });
+
+    it('skips zero-length segments and falls back to the first point when all coincide', () => {
+      expect(pointAtHalfLength([{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 8 }])).toEqual({ x: 0, y: 4 });
+      expect(pointAtHalfLength([{ x: 3, y: 3 }, { x: 3, y: 3 }])).toEqual({ x: 3, y: 3 });
     });
   });
 });

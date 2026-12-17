@@ -36,6 +36,7 @@ import {
   insertAtMidpoint,
   isSmooth,
   MapPoint,
+  pointAtHalfLength,
   removePoint,
   sampleCurve,
   segmentMidpoints,
@@ -648,7 +649,7 @@ export class MapEditorComponent implements OnDestroy {
     const right = pts.map((p, i) => ({ x: p.x - normals[i].nx * halfWidths[i], y: p.y - normals[i].ny * halfWidths[i] }));
 
     /** Draw a smooth open curve through a set of points using quadratic beziers. */
-    const curveThroughPoints = (ctx: CanvasRenderingContext2D, curve: { x: number; y: number }[]) => {
+    const curveThroughPoints = (ctx: CanvasRenderingContext2D, curve: Vec[]) => {
       ctx.moveTo(curve[0].x, curve[0].y);
       for (let i = 0; i < curve.length - 1; i++) {
         const mx = (curve[i].x + curve[i + 1].x) / 2;
@@ -658,39 +659,53 @@ export class MapEditorComponent implements OnDestroy {
       ctx.lineTo(curve[curve.length - 1].x, curve[curve.length - 1].y);
     };
 
-    const shape = new Konva.Shape({
+    /** Traces the river's outline: down the left bank, back up the right. */
+    const traceOutline = (ctx: CanvasRenderingContext2D) => {
+      ctx.beginPath();
+      curveThroughPoints(ctx, left);
+      const rightReversed = [...right].reverse();
+      for (let i = 0; i < rightReversed.length - 1; i++) {
+        const mx = (rightReversed[i].x + rightReversed[i + 1].x) / 2;
+        const my = (rightReversed[i].y + rightReversed[i + 1].y) / 2;
+        ctx.quadraticCurveTo(rightReversed[i].x, rightReversed[i].y, mx, my);
+      }
+      ctx.lineTo(right[0].x, right[0].y);
+      ctx.closePath();
+    };
+
+    const shape: Konva.Shape = new Konva.Shape({
       sceneFunc: (ctx) => {
         const raw = ctx as unknown as CanvasRenderingContext2D;
-        raw.beginPath();
-        curveThroughPoints(raw, left);
-        // Continue backward along the right side to close the polygon.
-        const rightReversed = [...right].reverse();
-        for (let i = 0; i < rightReversed.length - 1; i++) {
-          const mx = (rightReversed[i].x + rightReversed[i + 1].x) / 2;
-          const my = (rightReversed[i].y + rightReversed[i + 1].y) / 2;
-          raw.quadraticCurveTo(rightReversed[i].x, rightReversed[i].y, mx, my);
-        }
-        raw.lineTo(right[0].x, right[0].y);
-        raw.closePath();
+        traceOutline(raw);
         raw.fillStyle = element.stroke;
         raw.fill();
       },
       hitFunc: (ctx) => {
-        // Hit region: a generous rect around the bounding box of all points.
-        const xs = pts.map(p => p.x);
-        const ys = pts.map(p => p.y);
-        const pad = element.strokeWidth * 2;
-        const x = Math.min(...xs) - pad;
-        const y = Math.min(...ys) - pad;
-        const w = Math.max(...xs) - Math.min(...xs) + pad * 2;
-        const h = Math.max(...ys) - Math.min(...ys) + pad * 2;
-        (ctx as unknown as CanvasRenderingContext2D).beginPath();
-        (ctx as unknown as CanvasRenderingContext2D).rect(x, y, w, h);
-        (ctx as unknown as CanvasRenderingContext2D).fill();
+        // Paint with this shape's own hit colour: Konva maps that colour back
+        // to the shape, and an unset fillStyle would carry over whichever
+        // shape was hit-drawn before (selecting it instead).
+        const raw = ctx as unknown as CanvasRenderingContext2D;
+        raw.fillStyle = shape.colorKey;
+        raw.strokeStyle = shape.colorKey;
+        traceOutline(raw);
+        raw.fill();
+        // A thin river stays easy to grab: also stroke its centre line wide.
+        raw.beginPath();
+        curveThroughPoints(raw, pts);
+        raw.lineWidth = Math.max(16, element.strokeWidth + 12);
+        raw.lineCap = 'round';
+        raw.lineJoin = 'round';
+        raw.stroke();
       },
       draggable: true,
       name: element.id,
     });
+
+    // Rivers aren't Lines, so give positionLabel the spot to use: the middle
+    // of the river, lifted clear of its bank.
+    const middle = pointAtHalfLength(pts);
+    const maxHalf = Math.max(...halfWidths);
+    shape.setAttr('labelAnchor', { x: middle.x, y: middle.y - maxHalf - 6 });
 
     shape.on('click tap', () => this.zone.run(() => this.select(element.id)));
     shape.on('dragmove', () => {
@@ -751,6 +766,12 @@ export class MapEditorComponent implements OnDestroy {
     } else if (node instanceof Konva.Line) {
       const pts = node.points();
       label.position({ x: node.x() + (pts[0] ?? 0), y: node.y() + (pts[1] ?? 0) - 22 });
+    } else {
+      const anchor = node.getAttr('labelAnchor') as Vec | undefined;
+      if (anchor) {
+        label.offsetY(label.height());
+        label.position({ x: node.x() + anchor.x, y: node.y() + anchor.y });
+      }
     }
     label.getLayer()?.batchDraw();
   }
