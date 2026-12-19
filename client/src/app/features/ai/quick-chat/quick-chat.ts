@@ -25,6 +25,7 @@ import { ChapterEditProposal, ChatAttachment, ChatMessageHighlight, ChatSessionM
 import { Entity } from '@shared/models/entity.model';
 import { AI_MODELS, AiModelKey } from '@shared/models/ai-model.model';
 import { QuickChatService } from '../quick-chat.service';
+import { chatToolLabel, formatChatTimestamp, lastIndexOfRole } from './chat-message-view';
 import { dragHasFiles, partitionImageFiles } from './chat-attachment-files';
 import { SpeechRecognitionService } from '@app/core/services/speech-recognition.service';
 import { AiAssistantService } from '../ai-assistant.service';
@@ -398,6 +399,15 @@ export class QuickChatComponent {
   // subsequent change-detection passes return the *same* SafeHtml reference —
   // Angular skips the [innerHTML] update and the user's text selection survives.
   private htmlCache = new WeakMap<ChatSessionMessage, SafeHtml>();
+  /** Rendered beat sheets, cached per message like `htmlCache` so typing in the
+   *  composer doesn't re-parse every draft's markdown. */
+  private readonly beatsCache = new WeakMap<ChatSessionMessage, SafeHtml>();
+
+  /** Only the newest reply's avatar animates and only the newest user message's
+   *  video avatar plays: a long chat would otherwise run dozens of animations
+   *  at once and make typing sluggish. */
+  readonly lastAssistantIndex = computed(() => lastIndexOfRole(this.quickChat.messages(), 'assistant'));
+  readonly lastUserIndex = computed(() => lastIndexOfRole(this.quickChat.messages(), 'user'));
 
   readonly highlightColors = [
     { value: '#ffe066', label: 'Yellow' },
@@ -481,7 +491,12 @@ export class QuickChatComponent {
 
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.clearPendingAttachments());
+    inject(DestroyRef).onDestroy(() => {
+      this.clearPendingAttachments();
+      // A drag still in progress when the panel goes away would leave these behind.
+      document.removeEventListener('mousemove', this.boundMouseMove);
+      document.removeEventListener('mouseup', this.boundMouseUp);
+    });
     // When the assistant drafts a new entity, open the form for review right away.
     this.quickChat.entityProposalReady
       .pipe(takeUntilDestroyed())
@@ -575,24 +590,13 @@ export class QuickChatComponent {
 
   /** Formats a message's ISO timestamp for display in the chat (e.g. "Jun 19, 2:34 PM"). */
   formatTimestamp(iso: string | undefined): string {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    });
+    return formatChatTimestamp(iso);
   }
 
   /** Turns a raw tool name (e.g. "generate_image", "linkEntityReferences") into a
    *  readable, kebab-cased label for the "Used: …" chip (e.g. "generate-image"). */
   toolLabel(tool: string): string {
-    return tool
-      .replace(/([a-z0-9])([A-Z])/g, '$1-$2') // camelCase → camel-Case
-      .replace(/_/g, '-')                       // snake_case → snake-case
-      .toLowerCase();
+    return chatToolLabel(tool);
   }
 
   onCitationClick(event: MouseEvent): void {
@@ -867,7 +871,12 @@ export class QuickChatComponent {
 
   /** Renders a draft's beat sheet (markdown) for display. */
   renderBeats(msg: ChatSessionMessage): SafeHtml {
-    return this.sanitizer.bypassSecurityTrustHtml(chatMarkdownToHtml(msg.beats ?? ''));
+    let html = this.beatsCache.get(msg);
+    if (!html) {
+      html = this.sanitizer.bypassSecurityTrustHtml(chatMarkdownToHtml(msg.beats ?? ''));
+      this.beatsCache.set(msg, html);
+    }
+    return html;
   }
 
   /** Replaces the entire chapter with the draft prose, after confirmation. */

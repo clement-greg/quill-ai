@@ -141,22 +141,37 @@
              [class.streaming]="last && msg.role === 'assistant' && quickChat.streaming()">
           <div class="qc-role-row">
             @if (msg.role === 'user') {
-              @if (userSettings.avatarVideoUrl()) {
+              @if (userSettings.avatarVideoUrl() && $index === lastUserIndex()) {
                 <video class="qc-avatar qc-avatar-video" [src]="proxyUrl(userSettings.avatarVideoUrl())"
                        muted playsinline autoplay aria-hidden="true"
                        (ended)="onAvatarVideoEnded($event)"></video>
               } @else if (userSettings.avatarUrl()) {
                 <img class="qc-avatar" [src]="userSettings.avatarUrl()" alt="" />
+              } @else if (userSettings.avatarVideoUrl()) {
+                <!-- Older messages show the video's first frame without playing it. -->
+                <video class="qc-avatar qc-avatar-video" [src]="proxyUrl(userSettings.avatarVideoUrl()) + '#t=0.001'"
+                       muted playsinline preload="metadata" aria-hidden="true"></video>
+              } @else if (userSettings.avatarUrl()) {
+                <img class="qc-avatar" [src]="userSettings.avatarUrl()" alt="" />
               } @else {
                 <span class="qc-avatar qc-avatar-placeholder"><mat-icon>person</mat-icon></span>
               }
-            } @else {
+            } @else if ($index === lastAssistantIndex()) {
               <lottie-player
                 src="https://lottie.host/ae16df6a-44fb-4214-9b60-3e0320abdd00/k2kDltgCdz.json"
                 background="transparent"
                 speed="1"
                 loop
                 autoplay
+                aria-hidden="true"
+                class="qc-avatar qc-avatar-lottie">
+              </lottie-player>
+            } @else {
+              <!-- Older replies show a still frame: no autoplay, so no per-frame work. -->
+              <lottie-player
+                src="https://lottie.host/ae16df6a-44fb-4214-9b60-3e0320abdd00/k2kDltgCdz.json"
+                background="transparent"
+                speed="1"
                 aria-hidden="true"
                 class="qc-avatar qc-avatar-lottie">
               </lottie-player>
