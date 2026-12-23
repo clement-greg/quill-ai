@@ -97,6 +97,7 @@ struct WebView: UIViewRepresentable {
             }),
             voice: Object.freeze({
               open: function (voiceId) { post({ type: 'voiceOpen', voiceId: voiceId == null ? null : String(voiceId) }); },
+              setListening: function (on) { post({ type: 'voiceListen', on: !!on }); },
               status: function () { return call('voiceStatus'); },
             }),
           });
@@ -143,9 +144,11 @@ struct WebView: UIViewRepresentable {
                 }
             case "voiceOpen":
                 VoiceController.shared.open(voiceId: body["voiceId"] as? String)
+            case "voiceListen":
+                VoiceController.shared.setKeepListening(body["on"] as? Bool ?? false)
             case "voiceStatus":
                 guard let id = body["id"] as? Int else { return }
-                Task { await settle(id: id, ok: true, value: ["active": VoiceController.shared.isActive]) }
+                Task { await settle(id: id, ok: true, value: VoiceController.shared.status) }
             case "signIn":
                 guard let id = body["id"] as? Int else { return }
                 runSignIn(id: id)
@@ -191,9 +194,9 @@ struct WebView: UIViewRepresentable {
             SpeechController.shared.onEvent = { [weak self] in self?.dispatch("quillspeech", $0) }
         }
 
-        /// Tells the page when the microphone goes on or off, as a `quillvoice` event.
+        /// Tells the page when the microphone or the "Hey Quill" switch goes on or off, as a `quillvoice` event.
         func connectVoice() {
-            VoiceController.shared.onActive = { [weak self] in self?.dispatch("quillvoice", ["active": $0]) }
+            VoiceController.shared.onStatus = { [weak self] in self?.dispatch("quillvoice", $0) }
         }
 
         private func dispatch(_ name: String, _ detail: [String: Any]) {

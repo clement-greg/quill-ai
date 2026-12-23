@@ -7,11 +7,13 @@ website in a `WKWebView`; the Swift code only adds what a web page can't do:
   conversation with the same agent as Ask Quill, without Siri: ask, hear the
   answer in your read-aloud voice, and follow up. It pauses a book being read
   and resumes it afterwards, and notes land where you were listening.
-  - **Keep listening** (on the voice screen, off by default) keeps the
-    microphone on so *"Hey Quill, …"* works at any time, including while a book
-    is read aloud, with the phone locked, or with another app open. While
-    waiting, speech is recognized on the phone and goes nowhere; only what
-    follows "Hey Quill" is sent to Quill.
+  - **"Hey Quill"** works at any time while Quill is waiting for it, including
+    with the phone locked or another app open. That goes on by itself when a
+    book is read aloud (once voice mode has been allowed the microphone), or
+    with the switch on the home page or the voice screen. It goes off after 5
+    minutes without use unless a book is playing. Turned off by hand during a
+    book, it stays off for that book. While waiting, speech is recognized on the
+    phone and goes nowhere; only what follows "Hey Quill" is sent to Quill.
   - *"Stop reading"* leaves the book paused, *"keep reading"* or *"that's all"*
     ends the conversation, and *"stop listening"* turns the microphone off.
   - iOS doesn't let an app turn the microphone on from the background, so Quill

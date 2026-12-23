@@ -17,6 +17,8 @@ final class SpeechController: NSObject {
 
     /// Events for the web page: `["type": "progress", "index": n]`, `["type": "state", "state": …]`, `["type": "error", …]`.
     var onEvent: (([String: Any]) -> Void)?
+    /// Reading started, paused or stopped, for voice mode.
+    var onReadingChanged: (() -> Void)?
 
     private let synth = AVSpeechSynthesizer()
     /// Speech is rendered to buffers and played through the app's own engine:
@@ -587,9 +589,11 @@ final class SpeechController: NSObject {
     }
 
     private func setState(_ new: State) {
+        let changed = new != state
         state = new
         onEvent?(["type": "state", "state": new.rawValue])
         updateNowPlaying()
+        if changed { onReadingChanged?() }
     }
 
     private func activateSession() {

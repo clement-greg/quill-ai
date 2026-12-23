@@ -29,6 +29,21 @@ describe('VoiceModeService', () => {
     expect(open).toHaveBeenCalledWith('azure:en-US-JaneNeural');
   });
 
+  it('turns listening for "Hey Quill" on and follows the app turning it off', () => {
+    const setListening = vi.fn();
+    const service = setup({ open: vi.fn(), setListening, status: () => new Promise(() => undefined) });
+    expect(service.canListen).toBe(true);
+    service.setListening(true);
+    expect(setListening).toHaveBeenCalledWith(true);
+    expect(service.listening()).toBe(true);
+    window.dispatchEvent(new CustomEvent(NATIVE_VOICE_EVENT, { detail: { active: false, listening: false } }));
+    expect(service.listening()).toBe(false);
+  });
+
+  it('has no switch in app builds that can\'t be told to listen', () => {
+    expect(setup({ open: vi.fn(), status: () => Promise.resolve({ active: false }) }).canListen).toBe(false);
+  });
+
   it('follows the microphone', async () => {
     const service = setup({ open: vi.fn(), status: () => Promise.resolve({ active: true }) });
     await Promise.resolve();

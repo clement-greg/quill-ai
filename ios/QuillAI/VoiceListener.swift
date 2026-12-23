@@ -17,6 +17,8 @@ protocol VoiceListening: AnyObject {
     /// This phone can recognize speech without sending it anywhere, which
     /// waiting for "Hey Quill" requires.
     var worksOnDevice: Bool { get }
+    /// The microphone and speech recognition have both been allowed.
+    var isAllowed: Bool { get }
     /// Listening for an open-ended time, so the recognizer may be refreshed.
     var openEnded: Bool { get set }
     func start() async throws
@@ -26,7 +28,7 @@ protocol VoiceListening: AnyObject {
 }
 
 enum VoiceError: LocalizedError {
-    case microphoneDenied, speechDenied, unavailable, notRecognizing
+    case microphoneDenied, speechDenied, unavailable, notRecognizing, noWakePhrase
 
     var errorDescription: String? {
         switch self {
@@ -34,6 +36,7 @@ enum VoiceError: LocalizedError {
         case .speechDenied: return "Quill needs Speech Recognition. Turn it on in Settings."
         case .unavailable: return "The microphone isn't available right now. Try again."
         case .notRecognizing: return "Speech recognition isn't working. Check that Dictation is on in Settings › General › Keyboard."
+        case .noWakePhrase: return "“Hey Quill” isn't available: this device can't recognize speech on its own yet. Check that Dictation is on in Settings › General › Keyboard."
         }
     }
 
@@ -119,6 +122,10 @@ final class VoiceListener: NSObject, VoiceListening {
     /// moment after this long, or regardless after the second (a book is playing).
     private static let refreshAfter: TimeInterval = 45
     private static let refreshRegardless: TimeInterval = 120
+
+    var isAllowed: Bool {
+        AVAudioApplication.shared.recordPermission == .granted && SFSpeechRecognizer.authorizationStatus() == .authorized
+    }
 
     var worksOnDevice: Bool { recognizer?.supportsOnDeviceRecognition ?? false }
 

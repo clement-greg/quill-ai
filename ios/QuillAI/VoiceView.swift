@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The voice mode screen: what Quill is doing, what was said, and "Keep listening".
+/// The voice mode screen: what Quill is doing, what was said, and the "Hey Quill" switch.
 struct VoiceView: View {
     @ObservedObject var voice: VoiceController
     @Environment(\.dismiss) private var dismiss
@@ -73,11 +73,8 @@ struct VoiceView: View {
 
     private var keepListening: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Toggle("Keep listening", isOn: Binding(get: { voice.keepListening && voice.canKeepListening }, set: voice.setKeepListening))
-                .disabled(!voice.canKeepListening)
-            Text(voice.canKeepListening
-                 ? "Say “Hey Quill” any time, even while a book is being read or the phone is locked. The microphone stays on until you turn this off or close the app."
-                 : "“Hey Quill” isn’t available because this device can’t recognize speech on its own.")
+            Toggle("Listen for “Hey Quill”", isOn: Binding(get: { voice.keepListening }, set: voice.setKeepListening))
+            Text("Works with the phone locked. Turns on when a book is read aloud, and off after 5 minutes without use.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
