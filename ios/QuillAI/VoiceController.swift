@@ -1,0 +1,355 @@
+import Foundation
+import os
+
+private let log = Logger(subsystem: "com.elevatehomescriptions.quillai", category: "Voice")
+
+/// The read-aloud player, as voice mode uses it.
+@MainActor
+protocol VoiceReading: AnyObject {
+    var isReading: Bool { get }
+    var place: ReadAloudPlayer { get }
+    func pause()
+    func resume()
+}
+
+extension SpeechController: VoiceReading {
+    var isReading: Bool { state == .playing }
+    var place: ReadAloudPlayer { ReadAloudStatus.current() }
+}
+
+/// Voice mode: a spoken conversation with Quill, without Siri. Listens, asks the
+/// agent, says the answer, and listens for a follow-up. With "Keep listening" on
+/// it then waits for "Hey Quill", which works with the phone locked or another
+/// app open for as long as iOS lets Quill keep the microphone.
+@MainActor
+final class VoiceController: ObservableObject {
+    static let shared = VoiceController(listener: VoiceListener(), speaker: VoiceSpeaker(), reading: SpeechController.shared)
+
+    enum Phase: String {
+        case off
+        /// Waiting for "Hey Quill".
+        case standby
+        case listening, thinking, speaking
+    }
+
+    struct Timing {
+        /// Silence that ends what the author is saying.
+        var pause: Duration = .seconds(1.8)
+        /// Wait for them to start.
+        var patience: Duration = .seconds(8)
+        /// "Hey Quill" within this long of the last answer carries on that conversation.
+        var memory: TimeInterval = 300
+        /// Between tries at a microphone Siri is still using.
+        var retry: Duration = .milliseconds(700)
+    }
+
+    @Published private(set) var phase = Phase.off { didSet { if phase != oldValue { phaseChanged() } } }
+    @Published var isPresented = false
+    /// What the author is saying, or last said.
+    @Published private(set) var heard = ""
+    @Published private(set) var answer = ""
+    @Published private(set) var problem: String?
+    /// The problem is a permission, fixed in the Settings app.
+    @Published private(set) var needsSettings = false
+    /// A call or another app has the microphone.
+    @Published private(set) var interrupted = false
+    @Published private(set) var keepListening: Bool
+
+    /// Tells the web page whether the microphone is on.
+    var onActive: ((Bool) -> Void)?
+    var isActive: Bool { phase != .off }
+    var canKeepListening: Bool { listener.worksOnDevice }
+
+    private let listener: VoiceListening
+    private let speaker: VoiceSpeaking
+    private let reading: VoiceReading
+    private let ask: (String, [VoiceTurn], ReadAloudPlayer) async throws -> String
+    private let defaults: UserDefaults
+    private let timing: Timing
+    private static let keepKey = "voiceKeepListening"
+    private static let voiceKey = "voiceId"
+
+    private var history: [VoiceTurn] = []
+    private var lastAnswered = Date.distantPast
+    /// This turn started with "Hey Quill", which is still in the transcript.
+    private var afterWakePhrase = false
+    private var pausedReading = false
+    private var starting = false
+    private var silence: Task<Void, Never>?
+    private var turn: Task<Void, Never>?
+
+    init(
+        listener: VoiceListening, speaker: VoiceSpeaking, reading: VoiceReading,
+        defaults: UserDefaults = .standard, timing: Timing = Timing(),
+        ask: @escaping (String, [VoiceTurn], ReadAloudPlayer) async throws -> String = {
+            try await QuillAPI.ask($0, history: $1, player: $2)
+        }
+    ) {
+        self.listener = listener
+        self.speaker = speaker
+        self.reading = reading
+        self.defaults = defaults
+        self.timing = timing
+        self.ask = ask
+        keepListening = defaults.bool(forKey: Self.keepKey)
+        speaker.voiceId = defaults.string(forKey: Self.voiceKey)
+        listener.onTranscript = { [weak self] in self?.transcriptChanged($0) }
+        listener.onFailing = { [weak self] in
+            guard let self, self.phase == .listening else { return }
+            self.turnOff()
+            self.problem = VoiceError.notRecognizing.errorDescription
+        }
+        listener.onInterrupted = { [weak self] in self?.microphoneInterrupted($0) }
+    }
+
+    // MARK: Controls
+
+    /// Shows voice mode and starts listening for a question.
+    func open(voiceId: String?) {
+        defaults.set(voiceId, forKey: Self.voiceKey)
+        speaker.voiceId = voiceId
+        isPresented = true
+        talk()
+    }
+
+    /// The same, from the "Talk to Quill" command, with the voice used last time.
+    func openFromSiri() {
+        isPresented = true
+        talk(patiently: true)
+    }
+
+    /// The big button: start talking, finish what's being said, or cut Quill off.
+    func tap() {
+        switch phase {
+        case .off, .standby: talk()
+        case .listening: heard.isEmpty ? endConversation() : submit()
+        case .thinking: endConversation()
+        case .speaking: speaker.stop() // Moves on to listening, like an answer that finished.
+        }
+    }
+
+    /// The voice mode screen was closed.
+    func closed() {
+        guard phase != .standby else { return }
+        endConversation()
+    }
+
+    func setKeepListening(_ on: Bool) {
+        keepListening = on
+        defaults.set(on, forKey: Self.keepKey)
+        if on, phase == .off { Task { await waitForWakePhrase() } }
+        if !on, phase == .standby { turnOff() }
+    }
+
+    /// The app came to the front: with "Keep listening" on, wait for "Hey Quill".
+    func appBecameActive(signedIn: Bool) {
+        guard signedIn, keepListening, phase == .off, !starting else { return }
+        Task { await waitForWakePhrase() }
+    }
+
+    /// Turns the microphone off, e.g. on sign-out.
+    func turnOff(resumeReading: Bool = true) {
+        // During a call there's nothing to resume into: leave the book paused.
+        let resume = resumeReading && !interrupted
+        cancelTurn()
+        listener.stop()
+        phase = .off
+        interrupted = false
+        finishWithReading(resume: resume)
+    }
+
+    func signedOut() {
+        history = []
+        heard = ""
+        answer = ""
+        isPresented = false
+        if phase != .off { turnOff() }
+    }
+
+    // MARK: Conversation
+
+    /// `patiently`: Siri may still have the microphone, so keep trying for a while.
+    private func talk(patiently: Bool = false) {
+        Task {
+            // Opening the app may already be starting the microphone ("Keep listening").
+            while starting { try? await Task.sleep(for: timing.retry) }
+            var tries = patiently ? 8 : 1
+            while !(await startMicrophone()) {
+                tries -= 1
+                guard tries > 0, !needsSettings, isPresented else { return }
+                try? await Task.sleep(for: timing.retry)
+            }
+            beginTurn(saying: nil)
+        }
+    }
+
+    private func waitForWakePhrase() async {
+        // iOS can take a few seconds after launch to say it has on-device recognition.
+        for _ in 0..<20 where !canKeepListening { try? await Task.sleep(for: timing.retry) }
+        guard canKeepListening, keepListening, !starting, await startMicrophone() else { return }
+        // A question may have started while the microphone was opening.
+        guard phase == .off else { return }
+        if keepListening { standBy() } else { turnOff() }
+    }
+
+    private func startMicrophone() async -> Bool {
+        problem = nil
+        needsSettings = false
+        guard phase == .off else { return true }
+        guard !starting else { return false }
+        starting = true
+        defer { starting = false }
+        do {
+            try await listener.start()
+            return true
+        } catch {
+            problem = error.localizedDescription
+            needsSettings = (error as? VoiceError)?.fixedInSettings ?? false
+            return false
+        }
+    }
+
+    private func standBy() {
+        listener.openEnded = true
+        phase = .standby
+        listener.reset(paused: false)
+    }
+
+    /// Starts listening to the author. `saying` is what followed "Hey Quill" so
+    /// far, or nil when they didn't use it.
+    private func beginTurn(saying: String?) {
+        cancelTurn()
+        if reading.isReading {
+            pausedReading = true
+            reading.pause()
+        }
+        if Date().timeIntervalSince(lastAnswered) > timing.memory { history = [] }
+        afterWakePhrase = saying != nil
+        heard = saying ?? ""
+        problem = nil
+        listener.openEnded = false
+        phase = .listening
+        // Keep the transcript after "Hey Quill": the question may already be under way.
+        if saying == nil { listener.reset(paused: false) }
+        speaker.chime(.listening)
+        waitForSilence()
+    }
+
+    private func transcriptChanged(_ text: String) {
+        switch phase {
+        case .standby, .speaking:
+            guard canKeepListening, let command = WakePhrase.command(in: text) else { return }
+            log.info("Heard the wake phrase")
+            beginTurn(saying: command)
+        case .listening:
+            let said = WakePhrase.command(in: text) ?? (afterWakePhrase ? heard : text)
+            guard said != heard else { return }
+            heard = said
+            waitForSilence()
+        case .off, .thinking:
+            break
+        }
+    }
+
+    private func waitForSilence() {
+        silence?.cancel()
+        let wait = heard.isEmpty ? timing.patience : timing.pause
+        silence = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, let self, self.phase == .listening else { return }
+            if self.heard.isEmpty { self.endConversation() } else { self.submit() }
+        }
+    }
+
+    private func submit() {
+        silence?.cancel()
+        switch VoiceCommand(heard) {
+        case .done: endConversation(); return
+        case .stopReading: endConversation(resumeReading: false); return
+        case .stopListening:
+            setKeepListening(false)
+            turnOff()
+            return
+        case nil: break
+        }
+        let question = heard
+        phase = .thinking
+        listener.reset(paused: true)
+        speaker.chime(.heard)
+        turn = Task { [weak self] in await self?.respond(to: question) }
+    }
+
+    private func respond(to question: String) async {
+        let reply: String
+        do {
+            reply = try await ask(question, history, reading.place)
+            guard !Task.isCancelled else { return }
+            history = (history + [VoiceTurn(role: .user, content: question), VoiceTurn(role: .assistant, content: reply)]).suffix(12)
+        } catch {
+            guard !Task.isCancelled else { return }
+            log.error("Question failed: \(error.localizedDescription, privacy: .public)")
+            reply = (error as? QuillAPIError)?.errorDescription ?? "I couldn't reach Quill. Check your connection and try again."
+        }
+        lastAnswered = Date()
+        answer = reply
+        phase = .speaking
+        // "Hey Quill" cuts the answer short, where the phone can listen for it privately.
+        listener.openEnded = true
+        listener.reset(paused: !canKeepListening)
+        await speaker.speak(reply)
+        guard !Task.isCancelled, phase == .speaking else { return }
+        lastAnswered = Date()
+        beginFollowUp()
+    }
+
+    private func beginFollowUp() {
+        turn = nil
+        beginTurn(saying: nil)
+    }
+
+    private func endConversation(resumeReading: Bool = true) {
+        guard phase != .off else { return }
+        if keepListening, canKeepListening {
+            cancelTurn()
+            standBy()
+            finishWithReading(resume: resumeReading)
+        } else {
+            turnOff(resumeReading: resumeReading)
+        }
+    }
+
+    private func cancelTurn() {
+        silence?.cancel()
+        silence = nil
+        turn?.cancel()
+        turn = nil
+        speaker.stop()
+    }
+
+    private func finishWithReading(resume: Bool) {
+        // After a call, wait for the microphone (and so the speaker) to come back.
+        guard pausedReading, !(resume && interrupted) else { return }
+        pausedReading = false
+        if resume { reading.resume() }
+    }
+
+    private func microphoneInterrupted(_ now: Bool) {
+        interrupted = now
+        if now {
+            // Drop whatever was being said and start fresh afterwards.
+            if phase != .standby { endConversation() }
+        } else if phase == .standby {
+            finishWithReading(resume: true)
+        }
+    }
+
+    private func phaseChanged() {
+        let conversing = phase != .off && phase != .standby
+        if AudioSession.conversing != conversing {
+            AudioSession.conversing = conversing
+            // Quieten or restore other apps' audio. (Off already released it.)
+            if phase != .off, !interrupted { try? AudioSession.activate() }
+        }
+        onActive?(isActive)
+    }
+}

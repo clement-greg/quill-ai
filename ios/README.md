@@ -3,7 +3,23 @@
 A thin native wrapper around the Quill AI web app. The app itself is the
 website in a `WKWebView`; the Swift code only adds what a web page can't do:
 
-- **Siri.** Five commands, available as soon as the app is installed with no
+- **Voice mode.** The microphone button in Quill's toolbar starts a spoken
+  conversation with the same agent as Ask Quill, without Siri: ask, hear the
+  answer in your read-aloud voice, and follow up. It pauses a book being read
+  and resumes it afterwards, and notes land where you were listening.
+  - **Keep listening** (on the voice screen, off by default) keeps the
+    microphone on so *"Hey Quill, …"* works at any time, including while a book
+    is read aloud, with the phone locked, or with another app open. While
+    waiting, speech is recognized on the phone and goes nowhere; only what
+    follows "Hey Quill" is sent to Quill.
+  - *"Stop reading"* leaves the book paused, *"keep reading"* or *"that's all"*
+    ends the conversation, and *"stop listening"* turns the microphone off.
+  - iOS doesn't let an app turn the microphone on from the background, so Quill
+    has to be opened first. *"Hey Siri, talk to Quill AI"* opens it straight
+    into voice mode; the same command can be given to the Action button or a
+    Vocal Shortcut. If a call takes the microphone and iOS doesn't give it back,
+    opening Quill starts it again.
+- **Siri.** Six commands, available as soon as the app is installed with no
   setup in the Shortcuts app:
   - *"Hey Siri, save a thought in Quill AI"*: Siri asks "What's the thought?" and
     saves your answer to Thoughts.
@@ -42,6 +58,9 @@ website in a `WKWebView`; the Swift code only adds what a web page can't do:
 | Sign-in sheet hand-off (`/login?nativeCallback=quillai`) | `QuillAI/GoogleSignIn.swift`, `client/src/app/features/login/login.ts` |
 | Refresh token for Siri and widgets, in a Keychain group shared with the widget extension | `Shared/SessionStore.swift` |
 | Siri commands | `QuillAI/QuillIntents.swift` |
+| Voice mode: conversation, microphone and recognition, speaking, wake phrase, screen | `QuillAI/VoiceController.swift`, `VoiceListener.swift`, `VoiceSpeaker.swift`, `VoiceText.swift`, `VoiceView.swift` |
+| Audio settings shared by read-aloud and voice mode | `QuillAI/AudioSession.swift` |
+| Voice mode button, web side | `client/src/app/core/native/voice-mode.service.ts` |
 | Widgets: data, layouts | `QuillAIWidgets/`, `Shared/StatsWidgetViews.swift`, `Shared/WritingStats.swift` (`GET /api/user-stats/writing`) |
 | Code used by both the app and the widget extension | `Shared/` |
 | API calls outside the web view | `Shared/QuillAPI.swift`: `POST /api/thoughts`, `POST /api/chat-sessions/voice`, `POST /api/chat-sessions/voice-note`, `POST /api/tasks/voice`, `GET /api/tasks/summary`, `GET /api/user-stats/writing` |

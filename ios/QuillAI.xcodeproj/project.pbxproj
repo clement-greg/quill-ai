@@ -7,17 +7,21 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		05C753AFAEFD5137CAAB6008 /* VoiceModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4B42E4647AD6A1CDC95521 /* VoiceModeTests.swift */; };
 		06A1FEB7C632A139FD1D279A /* StatsEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 885BD4CC82482C322372E288 /* StatsEntry.swift */; };
 		0B0D27829A42BE1C7B7A9055 /* WidgetSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FED9A4E6DEA599D7A2CC352D /* WidgetSnapshotTests.swift */; };
 		1BC5E1DB0BFA12044EC1CDC6 /* SpeechTimelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C80DA50CAAFBA5578CDB1575 /* SpeechTimelineTests.swift */; };
 		1CF9E1B7E2F9001E28F5748B /* QuillIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A90EC633E83383A25B27FDF9 /* QuillIntents.swift */; };
 		25FCF47FD7AE575C66751C3B /* Conversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB6606E0D11274E0F4AC7DE3 /* Conversation.swift */; };
 		3C820FA8A44AACDA7FA97212 /* WebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5137CFAA2F0B9ABC30F62D12 /* WebView.swift */; };
+		3D771CADCA20CB7BA5364A28 /* VoiceListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78F3DB0B4EA2ABB8BDC68B45 /* VoiceListener.swift */; };
 		3FA1FD9A65E5743C04CBDC53 /* StatsWidgetProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA2AFF14D54DCC25BDD6EC13 /* StatsWidgetProvider.swift */; };
 		497D05E6FD26A64FAC1D810C /* SpeechController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AB479006F9620EE858017C1 /* SpeechController.swift */; };
+		4985F696A38B896300082102 /* VoiceSpeaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5E56AF7484EE8EA3DDB1D11 /* VoiceSpeaker.swift */; };
 		56646605A67758747C5386BB /* StatsWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6D8D436DC7D3998E8A46BEB /* StatsWidgetViews.swift */; };
 		61B9F9E45A73364F27949819 /* WritingStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = E57C4584E59AFF2F8C54899A /* WritingStats.swift */; };
 		6547E6694746D18539799E31 /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB90415E13D33C27C0F3B487 /* SessionStore.swift */; };
+		69B547759DBF6196B0C7DB72 /* VoiceText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FCC635B1C247AF77B4A673A /* VoiceText.swift */; };
 		6C69823FD5100A8064AC925F /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED2749A18B001EFF16383B8 /* AppConfig.swift */; };
 		6FB2CFFB9B0E5DE041342D6B /* QuillTasks.swift in Sources */ = {isa = PBXBuildFile; fileRef = B838582674BDCC192C22A0F0 /* QuillTasks.swift */; };
 		74DCE3562D5347D07A2492D1 /* SpeechResumeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBEBBFF7D29B4682BD956DB8 /* SpeechResumeTests.swift */; };
@@ -26,13 +30,16 @@
 		97283B579F55399F89AEC35D /* TaskSpeechTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AF75BAC8A19640C0B531026 /* TaskSpeechTests.swift */; };
 		980170CCBD09455A4C93EEBD /* QuillAIApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F08D2D498DE9040FF29121C5 /* QuillAIApp.swift */; };
 		9F391F4B9306FCE3DA64EB97 /* StatsWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6D8D436DC7D3998E8A46BEB /* StatsWidgetViews.swift */; };
+		A4915508596BDF3AA560CC5A /* VoiceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D109D0083D9158B173A41889 /* VoiceController.swift */; };
 		A96F3A8938313E6F3AD2D5C1 /* QuillAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FEB03FAEF072A4EFA508EF9 /* QuillAPI.swift */; };
 		AA01922B297FB36207BBE1B0 /* WritingStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = E57C4584E59AFF2F8C54899A /* WritingStats.swift */; };
 		B5D559C9AEC3A9A21190AC0C /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB90415E13D33C27C0F3B487 /* SessionStore.swift */; };
 		C10B31B957D0AB09EF4561FC /* AzurePiecesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51094BBD14510734A50EAE97 /* AzurePiecesTests.swift */; };
 		C1B9D5FF1E5BF0A026A94C76 /* QuillTasks.swift in Sources */ = {isa = PBXBuildFile; fileRef = B838582674BDCC192C22A0F0 /* QuillTasks.swift */; };
+		C1D6D05D2A909E0169E93AE7 /* AudioSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A1E85FA3646944B3BBB8414 /* AudioSession.swift */; };
 		D031E00D50D0CB60159513E6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7735F5D7AF8B8DDBC3EAF5FA /* Assets.xcassets */; };
 		D405DEB21DC139451D0E4296 /* QuillAIWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76A02DCB735475574A3140D6 /* QuillAIWidgets.swift */; };
+		D406E8C28DD83B5F661A7A6C /* VoiceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 522D7181FE82666EE8F13F29 /* VoiceView.swift */; };
 		D5819FBB387F794D306F32BD /* QuillAIWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 49E9066C32E83B4C63EDC048 /* QuillAIWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D9AAA7F30E9A527860FB0CE0 /* StatsEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 885BD4CC82482C322372E288 /* StatsEntry.swift */; };
 		E33BC974E9219E818B1BB79B /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED2749A18B001EFF16383B8 /* AppConfig.swift */; };
@@ -73,6 +80,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		0A1E85FA3646944B3BBB8414 /* AudioSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSession.swift; sourceTree = "<group>"; };
 		0AF75BAC8A19640C0B531026 /* TaskSpeechTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskSpeechTests.swift; sourceTree = "<group>"; };
 		19B785A138249F18C652D78A /* QuillAI.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = QuillAI.entitlements; sourceTree = "<group>"; };
 		1AB479006F9620EE858017C1 /* SpeechController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechController.swift; sourceTree = "<group>"; };
@@ -84,19 +92,25 @@
 		4D9570B9B2B5ED699775A40E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		51094BBD14510734A50EAE97 /* AzurePiecesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AzurePiecesTests.swift; sourceTree = "<group>"; };
 		5137CFAA2F0B9ABC30F62D12 /* WebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebView.swift; sourceTree = "<group>"; };
+		522D7181FE82666EE8F13F29 /* VoiceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceView.swift; sourceTree = "<group>"; };
 		5FEB03FAEF072A4EFA508EF9 /* QuillAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuillAPI.swift; sourceTree = "<group>"; };
+		6FCC635B1C247AF77B4A673A /* VoiceText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceText.swift; sourceTree = "<group>"; };
 		76A02DCB735475574A3140D6 /* QuillAIWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuillAIWidgets.swift; sourceTree = "<group>"; };
 		7735F5D7AF8B8DDBC3EAF5FA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		78F3DB0B4EA2ABB8BDC68B45 /* VoiceListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceListener.swift; sourceTree = "<group>"; };
 		7F411D4736FEA6615032DC68 /* QuillAIWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = QuillAIWidgets.entitlements; sourceTree = "<group>"; };
 		885BD4CC82482C322372E288 /* StatsEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsEntry.swift; sourceTree = "<group>"; };
 		A90EC633E83383A25B27FDF9 /* QuillIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuillIntents.swift; sourceTree = "<group>"; };
+		B5E56AF7484EE8EA3DDB1D11 /* VoiceSpeaker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceSpeaker.swift; sourceTree = "<group>"; };
 		B838582674BDCC192C22A0F0 /* QuillTasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuillTasks.swift; sourceTree = "<group>"; };
 		BA2AFF14D54DCC25BDD6EC13 /* StatsWidgetProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsWidgetProvider.swift; sourceTree = "<group>"; };
 		BBEBBFF7D29B4682BD956DB8 /* SpeechResumeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechResumeTests.swift; sourceTree = "<group>"; };
 		BD24F852D3A4DC0CCED360AC /* QuillAI.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = QuillAI.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C6D8D436DC7D3998E8A46BEB /* StatsWidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsWidgetViews.swift; sourceTree = "<group>"; };
 		C80DA50CAAFBA5578CDB1575 /* SpeechTimelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechTimelineTests.swift; sourceTree = "<group>"; };
+		D109D0083D9158B173A41889 /* VoiceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceController.swift; sourceTree = "<group>"; };
 		DB6606E0D11274E0F4AC7DE3 /* Conversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Conversation.swift; sourceTree = "<group>"; };
+		DC4B42E4647AD6A1CDC95521 /* VoiceModeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceModeTests.swift; sourceTree = "<group>"; };
 		E43D65CD5014B5E050ED3CC2 /* QuillAITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuillAITests.swift; sourceTree = "<group>"; };
 		E57C4584E59AFF2F8C54899A /* WritingStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WritingStats.swift; sourceTree = "<group>"; };
 		F08D2D498DE9040FF29121C5 /* QuillAIApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuillAIApp.swift; sourceTree = "<group>"; };
@@ -129,6 +143,7 @@
 				BBEBBFF7D29B4682BD956DB8 /* SpeechResumeTests.swift */,
 				C80DA50CAAFBA5578CDB1575 /* SpeechTimelineTests.swift */,
 				0AF75BAC8A19640C0B531026 /* TaskSpeechTests.swift */,
+				DC4B42E4647AD6A1CDC95521 /* VoiceModeTests.swift */,
 				FED9A4E6DEA599D7A2CC352D /* WidgetSnapshotTests.swift */,
 			);
 			path = QuillAITests;
@@ -138,6 +153,7 @@
 			isa = PBXGroup;
 			children = (
 				7735F5D7AF8B8DDBC3EAF5FA /* Assets.xcassets */,
+				0A1E85FA3646944B3BBB8414 /* AudioSession.swift */,
 				2A98BFE85F390884560CC377 /* GoogleSignIn.swift */,
 				4D9570B9B2B5ED699775A40E /* Info.plist */,
 				19B785A138249F18C652D78A /* QuillAI.entitlements */,
@@ -145,6 +161,11 @@
 				A90EC633E83383A25B27FDF9 /* QuillIntents.swift */,
 				1AB479006F9620EE858017C1 /* SpeechController.swift */,
 				1B5C6800A4EC2737E416CB55 /* SpeechTimeline.swift */,
+				D109D0083D9158B173A41889 /* VoiceController.swift */,
+				78F3DB0B4EA2ABB8BDC68B45 /* VoiceListener.swift */,
+				B5E56AF7484EE8EA3DDB1D11 /* VoiceSpeaker.swift */,
+				6FCC635B1C247AF77B4A673A /* VoiceText.swift */,
+				522D7181FE82666EE8F13F29 /* VoiceView.swift */,
 				5137CFAA2F0B9ABC30F62D12 /* WebView.swift */,
 			);
 			path = QuillAI;
@@ -301,6 +322,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				6C69823FD5100A8064AC925F /* AppConfig.swift in Sources */,
+				C1D6D05D2A909E0169E93AE7 /* AudioSession.swift in Sources */,
 				25FCF47FD7AE575C66751C3B /* Conversation.swift in Sources */,
 				EC1EF49A277FDCB23C6B19F8 /* GoogleSignIn.swift in Sources */,
 				980170CCBD09455A4C93EEBD /* QuillAIApp.swift in Sources */,
@@ -312,6 +334,11 @@
 				915574168193FC39A9256420 /* SpeechTimeline.swift in Sources */,
 				06A1FEB7C632A139FD1D279A /* StatsEntry.swift in Sources */,
 				9F391F4B9306FCE3DA64EB97 /* StatsWidgetViews.swift in Sources */,
+				A4915508596BDF3AA560CC5A /* VoiceController.swift in Sources */,
+				3D771CADCA20CB7BA5364A28 /* VoiceListener.swift in Sources */,
+				4985F696A38B896300082102 /* VoiceSpeaker.swift in Sources */,
+				69B547759DBF6196B0C7DB72 /* VoiceText.swift in Sources */,
+				D406E8C28DD83B5F661A7A6C /* VoiceView.swift in Sources */,
 				3C820FA8A44AACDA7FA97212 /* WebView.swift in Sources */,
 				AA01922B297FB36207BBE1B0 /* WritingStats.swift in Sources */,
 			);
@@ -343,6 +370,7 @@
 				74DCE3562D5347D07A2492D1 /* SpeechResumeTests.swift in Sources */,
 				1BC5E1DB0BFA12044EC1CDC6 /* SpeechTimelineTests.swift in Sources */,
 				97283B579F55399F89AEC35D /* TaskSpeechTests.swift in Sources */,
+				05C753AFAEFD5137CAAB6008 /* VoiceModeTests.swift in Sources */,
 				0B0D27829A42BE1C7B7A9055 /* WidgetSnapshotTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -18,7 +18,23 @@ export interface QuillNative {
    * The app reports progress with a `quillspeech` window event (NativeSpeechEvent).
    */
   speech?: QuillNativeSpeech;
+  /** Spoken conversations with Quill in the app's own screen. Absent in older app builds. */
+  voice?: QuillNativeVoice;
 }
+
+export interface QuillNativeVoice {
+  /** Opens voice mode and starts listening. Answers use `voiceId` (null for the default). */
+  open(voiceId: string | null): void;
+  /** Whether the microphone is on; changes arrive as `quillvoice` window events. */
+  status(): Promise<NativeVoiceStatus>;
+}
+
+export interface NativeVoiceStatus {
+  active: boolean;
+}
+
+/** Window event the iOS app dispatches with a NativeVoiceStatus as `detail`. */
+export const NATIVE_VOICE_EVENT = 'quillvoice';
 
 export interface NativeSpeechSegment {
   text: string;

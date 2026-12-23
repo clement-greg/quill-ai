@@ -34,6 +34,7 @@ struct WebView: UIViewRepresentable {
         #endif
         context.coordinator.webView = webView
         context.coordinator.loadedPage = page.id
+        context.coordinator.connectVoice()
         let coordinator = context.coordinator
         QuillAPI.sessionFromWebApp = { [weak coordinator] in await coordinator?.webAppRefreshToken() }
         webView.load(URLRequest(url: page.url))
@@ -94,6 +95,10 @@ struct WebView: UIViewRepresentable {
               resume: function () { post({ type: 'speechResume' }); },
               stop: function () { post({ type: 'speechStop' }); },
             }),
+            voice: Object.freeze({
+              open: function (voiceId) { post({ type: 'voiceOpen', voiceId: voiceId == null ? null : String(voiceId) }); },
+              status: function () { return call('voiceStatus'); },
+            }),
           });
         })();
         """
@@ -131,6 +136,16 @@ struct WebView: UIViewRepresentable {
                 SessionStore.save(token)
                 // Signing in or out changes what the widgets can show.
                 if changed { WidgetCenter.shared.reloadAllTimelines() }
+                if token == nil {
+                    VoiceController.shared.signedOut()
+                } else if UIApplication.shared.applicationState == .active {
+                    VoiceController.shared.appBecameActive(signedIn: true)
+                }
+            case "voiceOpen":
+                VoiceController.shared.open(voiceId: body["voiceId"] as? String)
+            case "voiceStatus":
+                guard let id = body["id"] as? Int else { return }
+                Task { await settle(id: id, ok: true, value: ["active": VoiceController.shared.isActive]) }
             case "signIn":
                 guard let id = body["id"] as? Int else { return }
                 runSignIn(id: id)
@@ -173,15 +188,22 @@ struct WebView: UIViewRepresentable {
 
         /// Sends the speech player's progress to the page as a `quillspeech` event.
         private func connectSpeech() {
-            SpeechController.shared.onEvent = { [weak self] event in
-                guard let webView = self?.webView else { return }
-                Task {
-                    _ = try? await webView.callAsyncJavaScript(
-                        "window.dispatchEvent(new CustomEvent('quillspeech', { detail: detail }))",
-                        arguments: ["detail": event],
-                        contentWorld: .page
-                    )
-                }
+            SpeechController.shared.onEvent = { [weak self] in self?.dispatch("quillspeech", $0) }
+        }
+
+        /// Tells the page when the microphone goes on or off, as a `quillvoice` event.
+        func connectVoice() {
+            VoiceController.shared.onActive = { [weak self] in self?.dispatch("quillvoice", ["active": $0]) }
+        }
+
+        private func dispatch(_ name: String, _ detail: [String: Any]) {
+            guard let webView else { return }
+            Task {
+                _ = try? await webView.callAsyncJavaScript(
+                    "window.dispatchEvent(new CustomEvent(name, { detail: detail }))",
+                    arguments: ["name": name, "detail": detail],
+                    contentWorld: .page
+                )
             }
         }
 

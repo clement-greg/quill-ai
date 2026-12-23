@@ -121,9 +121,9 @@ const FIND_THOUGHTS_GUIDANCE =
   '(e.g. [Character Quirk](/thoughts?open=abc)) followed by a one-line summary, so the author can click to ' +
   'open it. Never invent a thought or a link.';
 
-// Appended for /voice turns, whose answer Siri reads aloud.
+// Appended for /voice turns, whose answer Siri or the iPhone app's voice mode reads aloud.
 const VOICE_GUIDANCE =
-  '\n\nVOICE REPLY: This conversation is happening through Siri, and your answer will be spoken aloud ' +
+  '\n\nVOICE REPLY: This conversation is happening by voice, and your answer will be spoken aloud ' +
   'with nothing shown on screen. This overrides the formatting rules above: reply in one to three short, ' +
   'plain sentences that sound natural read aloud. No markdown, lists, links, bracketed citation numbers, ' +
   'or emoji. When naming several things, join them in a sentence (e.g. "You have two: Character Quirk, ' +
@@ -3139,7 +3139,8 @@ export function parseVoiceConversation(body: unknown): VoiceMessage[] | string {
   return [...history.slice(-VOICE_MAX_MESSAGES), { role: 'user', content: question }];
 }
 
-// POST /voice — a spoken question, answered in full as plain text (for Siri).
+// POST /voice — a spoken question, answered in full as plain text (for Siri
+// and the iPhone app's voice mode).
 // Body: { question: string, messages?: {role, content}[], playerActive?: boolean, playhead? }
 // where `messages` is the conversation so far, for follow-ups, `playerActive`
 // says whether the phone's read-aloud player has a book loaded, and `playhead`

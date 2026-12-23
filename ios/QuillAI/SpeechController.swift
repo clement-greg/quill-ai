@@ -239,7 +239,8 @@ final class SpeechController: NSObject {
         index = 0
         setState(.idle)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        AudioSession.reading = false
+        AudioSession.release()
     }
 
     /// Jumps to a segment, keeping the paused/playing state.
@@ -581,7 +582,8 @@ final class SpeechController: NSObject {
         engine.stop()
         index = max(0, segments.count - 1)
         setState(.idle)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        AudioSession.reading = false
+        AudioSession.release()
     }
 
     private func setState(_ new: State) {
@@ -591,10 +593,9 @@ final class SpeechController: NSObject {
     }
 
     private func activateSession() {
-        let session = AVAudioSession.sharedInstance()
+        AudioSession.reading = true
         do {
-            try session.setCategory(.playback, mode: .spokenAudio)
-            try session.setActive(true)
+            try AudioSession.activate()
         } catch {
             onEvent?(["type": "error", "message": "Couldn't start audio: \(error.localizedDescription)"])
         }
