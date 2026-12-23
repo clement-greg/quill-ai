@@ -175,6 +175,8 @@
                 <span class="search-count" aria-live="polite">
                   @if (searchMatchCount() === 0 && searchQuery().trim()) {
                     No results
+                  } @else if (searchMatchCount() > 0 && !searchVisited()) {
+                    {{ searchMatchCount() }} {{ searchMatchCount() === 1 ? 'match' : 'matches' }}
                   } @else if (searchMatchCount() > 0) {
                     {{ searchMatchIndex() + 1 }} / {{ searchMatchCount() }}
                     @if (searchScope() === 'book' && searchLocation()) {
