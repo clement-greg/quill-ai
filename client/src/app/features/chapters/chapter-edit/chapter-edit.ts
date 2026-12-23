@@ -273,6 +273,9 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
   searchQuery = signal('');
   searchMatchCount = signal(0);
   searchMatchIndex = signal(0); // 0-based
+  /** The author has gone to a match for this query. Until then the matches are
+   *  only highlighted, and "next" goes to `searchMatchIndex` itself. */
+  searchVisited = signal(false);
   /** What the find bar searches: the chapter in scope, or (Book view) every chapter. */
   searchScope = signal<'chapter' | 'book'>('chapter');
   /** Which chapter the current book-wide match is in, for the find bar. */
@@ -1759,6 +1762,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
   closeSearch(): void {
     this.searchVisible.set(false);
     this.searchQuery.set('');
+    this.searchVisited.set(false);
     this.searchMatchCount.set(0);
     this.searchMatchIndex.set(0);
     this.searchLocation.set('');
@@ -1823,8 +1827,9 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
   }
 
   /** Counts matches in every chapter (stored text for unmounted chapters,
-   *  live text for mounted ones) and jumps to the first one at or after the
-   *  chapter being read. */
+   *  live text for mounted ones) and highlights those in the chapter being
+   *  read. Never scrolls: "next" goes to the first match in that chapter or
+   *  after it. */
   private runBookSearch(): void {
     const query = this.searchQuery();
     this.clearAllSearchHighlights();
@@ -1836,14 +1841,17 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
       return;
     }
     const activeId = this.chapter()?.id;
-    this.bookSearchCounts = this.bookChapters().map(c => ({ id: c.id, count: this.countInChapter(c.id, c.content) }));
+    this.bookSearchCounts = this.bookChapters().map(c => {
+      const editor = c.id === activeId ? this.bookEditor()?.editorFor(c.id) : undefined;
+      const count = editor?.highlightSearchMatches(query, this.syncSearch) ?? this.countInChapter(c.id, c.content);
+      return { id: c.id, count };
+    });
     const counts = this.bookSearchCounts.map(c => c.count);
     const total = counts.reduce((a, b) => a + b, 0);
     this.searchMatchCount.set(total);
     if (total === 0) { this.searchMatchIndex.set(0); this.searchLocation.set(''); return; }
     const start = firstMatchFrom(counts, Math.max(0, this.bookSearchCounts.findIndex(c => c.id === activeId)));
     this.searchMatchIndex.set(start);
-    void this.showBookMatch(start);
   }
 
   /** Brings a book-wide match on screen: moves to its chapter (mounting the
@@ -1853,8 +1861,10 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     const where = locateMatch(this.bookSearchCounts.map(c => c.count), global);
     if (!where) return;
     const entry = this.bookSearchCounts[where.chapter]!;
+    // Also when staying in this chapter: the highlights may be in the one the
+    // author was reading when they typed the query.
+    this.clearAllSearchHighlights();
     if (entry.id !== this.chapter()?.id) {
-      this.clearAllSearchHighlights();
       this.bookEditor()?.scrollToChapter(entry.id);
       this.activateBookChapter(entry.id);
     }
@@ -1880,8 +1890,11 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     return undefined;
   }
 
+  /** Highlights and counts the matches as the author types, leaving the scroll
+   *  position alone until they ask for a match (Enter or the arrows). */
   onSearchQueryChange(query: string): void {
     this.searchQuery.set(query);
+    this.searchVisited.set(false);
     this.searchPending = false;
     if (this.isBookSearch) {
       if (this.bookSearchTimer) clearTimeout(this.bookSearchTimer);
@@ -1896,9 +1909,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     }
     const count = this.editorRef?.highlightSearchMatches(query, this.syncSearch) ?? 0;
     this.searchMatchCount.set(count);
-    const idx = count > 0 ? 0 : 0;
-    this.searchMatchIndex.set(idx);
-    if (count > 0) this.editorRef?.scrollToSearchMatch(idx);
+    this.searchMatchIndex.set(0);
   }
 
   onSearchKeyDown(event: KeyboardEvent): void {
@@ -1912,23 +1923,34 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
   }
 
   nextSearchMatch(): void {
-    const count = this.searchMatchCount();
-    if (count === 0) return;
-    const next = this.searchPending ? this.searchMatchIndex() : (this.searchMatchIndex() + 1) % count;
-    this.searchPending = false;
-    this.searchMatchIndex.set(next);
-    if (this.isBookSearch) void this.showBookMatch(next);
-    else this.editorRef?.scrollToSearchMatch(next);
+    this.flushBookSearch();
+    const stay = this.searchPending || !this.searchVisited();
+    this.goToSearchMatch(this.searchMatchIndex() + (stay ? 0 : 1));
   }
 
   prevSearchMatch(): void {
+    this.flushBookSearch();
+    this.goToSearchMatch(this.searchMatchIndex() - 1);
+  }
+
+  private goToSearchMatch(index: number): void {
     const count = this.searchMatchCount();
     if (count === 0) return;
-    const prev = (this.searchMatchIndex() - 1 + count) % count;
+    const target = (index + count) % count;
     this.searchPending = false;
-    this.searchMatchIndex.set(prev);
-    if (this.isBookSearch) void this.showBookMatch(prev);
-    else this.editorRef?.scrollToSearchMatch(prev);
+    this.searchVisited.set(true);
+    this.searchMatchIndex.set(target);
+    if (this.isBookSearch) void this.showBookMatch(target);
+    else this.editorRef?.scrollToSearchMatch(target);
+  }
+
+  /** Runs a book search still waiting for a pause in typing, so Enter right
+   *  after the last letter acts on the current query. */
+  private flushBookSearch(): void {
+    if (!this.bookSearchTimer) return;
+    clearTimeout(this.bookSearchTimer);
+    this.bookSearchTimer = null;
+    this.runBookSearch();
   }
 
   // ── Quote capture ────────────────────────────────────────────────────────
