@@ -8,7 +8,8 @@ private let log = Logger(subsystem: "com.elevatehomescriptions.quillai", categor
 /// Turns the microphone into a running transcript.
 @MainActor
 protocol VoiceListening: AnyObject {
-    /// Everything heard since the last `reset`, each time it changes.
+    /// Everything heard since the last `reset`, each time it changes. Empty when
+    /// the listener has started over by itself.
     var onTranscript: ((String) -> Void)? { get set }
     /// Another app (a call, Siri) took the microphone (true), or it's back (false).
     var onInterrupted: ((Bool) -> Void)? { get set }
@@ -45,7 +46,7 @@ enum VoiceError: LocalizedError {
 
 /// Passes microphone audio to the current recognition request. Called on the
 /// audio thread, so it's guarded by a lock rather than the main actor.
-private final class MicFeed: @unchecked Sendable {
+final class MicFeed: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recent: [AVAudioPCMBuffer] = []
@@ -81,7 +82,23 @@ private final class MicFeed: @unchecked Sendable {
     }
 
     func installTap(on node: AVAudioInputNode) {
-        node.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in self?.append(buffer) }
+        node.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
+            if let buffer = Self.voice(in: buffer) { self?.append(buffer) }
+        }
+    }
+
+    /// Echo cancellation can deliver several channels, of which the first is the
+    /// cleaned-up voice; the recognizer wants just that.
+    static func voice(in buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard buffer.format.channelCount > 1 else { return buffer }
+        guard let samples = buffer.floatChannelData,
+              let format = AVAudioFormat(standardFormatWithSampleRate: buffer.format.sampleRate, channels: 1),
+              let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
+              let out = mono.floatChannelData else { return nil }
+        mono.frameLength = buffer.frameLength
+        let step = buffer.stride
+        for i in 0..<Int(buffer.frameLength) { out[0][i] = samples[0][i * step] }
+        return mono
     }
 
     private static func seconds(_ buffer: AVAudioPCMBuffer) -> Double {
@@ -202,6 +219,7 @@ final class VoiceListener: NSObject, VoiceListening {
             try AudioSession.activate()
             // A new engine picks up the current microphone's format; an old one can keep the last one's.
             engine = AVAudioEngine()
+            cancelEcho()
             guard engine.inputNode.outputFormat(forBus: 0).sampleRate > 0 else { throw VoiceError.unavailable }
             feed.forgetRecent()
             feed.installTap(on: engine.inputNode)
@@ -214,6 +232,19 @@ final class VoiceListener: NSObject, VoiceListening {
             AudioSession.microphone = false
             if AudioSession.reading { try? AudioSession.activate() }
             throw error
+        }
+    }
+
+    /// Takes what the phone itself is playing out of what the microphone hears.
+    /// Without it, a book on the speaker drowns out "Hey Quill".
+    private func cancelEcho() {
+        let input = engine.inputNode
+        do {
+            try input.setVoiceProcessingEnabled(true)
+            // Meant for calls, it would otherwise turn the book down.
+            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        } catch {
+            log.error("No echo cancellation: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -310,6 +341,7 @@ final class VoiceListener: NSObject, VoiceListening {
         let quiet = Date().timeIntervalSince(lastHeard) > 2
         if (age > Self.refreshAfter && quiet) || age > Self.refreshRegardless {
             transcript.clear()
+            onTranscript?("")
             listen(replay: true)
         }
     }
