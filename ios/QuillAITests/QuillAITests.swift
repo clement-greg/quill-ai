@@ -4,7 +4,7 @@ import XCTest
 
 final class SiriCommandTests: XCTestCase {
     func testAllSiriCommandsAreRegistered() {
-        XCTAssertEqual(QuillShortcuts.appShortcuts.count, 5)
+        XCTAssertEqual(QuillShortcuts.appShortcuts.count, 6)
     }
 
     func testPlayerStateIsSentWithSiriRequests() {

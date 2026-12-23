@@ -154,10 +154,36 @@ struct AskQuillIntent: AppIntent {
     }
 }
 
+/// "Hey Siri, talk to Quill AI" → opens the app in voice mode, which carries on
+/// without Siri. iOS only lets an app turn the microphone on while it's open, so
+/// this can't run in the background, and a locked phone has to be unlocked.
+struct TalkToQuillIntent: AppIntent {
+    static let title: LocalizedStringResource = "Talk to Quill"
+    static let description = IntentDescription("Opens Quill and starts a spoken conversation.")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        VoiceController.shared.openFromSiri()
+        return .result()
+    }
+}
+
 /// Phrases Siri recognizes as soon as the app is installed; no setup in the Shortcuts app.
 /// Every phrase must include the app name.
 struct QuillShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: TalkToQuillIntent(),
+            phrases: [
+                "Talk to \(.applicationName)",
+                "Talk with \(.applicationName)",
+                "Start \(.applicationName) voice mode",
+                "Start listening in \(.applicationName)",
+            ],
+            shortTitle: "Talk to Quill",
+            systemImageName: "waveform"
+        )
         AppShortcut(
             intent: SaveThoughtIntent(),
             phrases: [

@@ -203,3 +203,8 @@ main.full-height {
     display: none;
   }
 }
+
+/* The microphone is on (iPhone app's voice mode). */
+.voice-btn.voice-on {
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}

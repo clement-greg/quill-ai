@@ -26,6 +26,13 @@
   @if (auth.currentUser()) {
     <app-unsaved-drafts-menu />
 
+    @if (voiceMode.supported) {
+      <button mat-icon-button class="voice-btn" [class.voice-on]="voiceMode.active()" (click)="voiceMode.open()"
+              [attr.aria-label]="voiceMode.active() ? 'Talk to Quill (listening)' : 'Talk to Quill'">
+        <mat-icon>{{ voiceMode.active() ? 'mic' : 'mic_none' }}</mat-icon>
+      </button>
+    }
+
     <!-- Single hamburger that opens the Application Explorer -->
     <button mat-icon-button (click)="explorer.toggle()" title="Menu" aria-label="Open menu">
       <mat-icon>menu</mat-icon>
