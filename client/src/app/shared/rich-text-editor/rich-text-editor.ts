@@ -11,6 +11,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatDialog } from '@angular/material/dialog';
 import { openPhotoLightbox } from '@app/shared/photo-lightbox/photo-lightbox-dialog';
 import { Entity, EntityReference, isVideoUrl } from '@shared/models/entity.model';
+import { resolveEntityNames, syncEntityReferences } from '@shared/models/entity-names';
 import { ChapterEditProposal, EntityLinkGroup } from '@shared/models/chat-session.model';
 import { ChapterNoteAnchor } from '@shared/models/chapter.model';
 import { wrapAnchoredBlock } from '@app/features/chapters/chapter-edit/note-anchor';
@@ -350,7 +351,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
           next: (list) => {
             const active = list.filter(e => !e.deleted && !e.archived);
             this.entities.set(active);
-            const synced = this.syncEntityReferences(this.editorContent, active);
+            const synced = syncEntityReferences(this.editorContent, active);
             if (synced !== this.editorContent) {
               this.editorContent = synced;
               if (this.editorRef) this.editorRef.nativeElement.innerHTML = synced;
@@ -365,8 +366,9 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
       const external = this.externalEntities();
       if (external === null) return;
       const active = external.filter(e => !e.deleted && !e.archived);
+      const previous = untracked(() => this.entities());
       this.entities.set(active);
-      const synced = this.syncEntityReferences(this.editorContent, active);
+      const synced = syncEntityReferences(this.editorContent, active, previous);
       if (synced !== this.editorContent) {
         this.editorContent = synced;
         // Only update DOM if editorRef is available (not during first render)
@@ -432,7 +434,9 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
 
   setContent(html: string): void {
     this.contentInitialized = true;
-    this.editorContent = html;
+    // The entities are often known before the content is (each chapter of the
+    // full-book editor mounts later), so names are brought up to date here too.
+    this.editorContent = syncEntityReferences(html, untracked(() => this.externalEntities() ?? this.entities()));
     if (this.editorRef) {
       // Display the cleaned HTML so transient marks saved by older builds
       // (e.g. find-in-page highlights) don't reappear on load.
@@ -555,16 +559,6 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   wrapNewEntity(entity: Entity): void {
     this.entities.update(list => list.some(e => e.id === entity.id) ? list : [...list, entity]);
     this.wrapEntityReferencesInEditor(entity);
-  }
-
-  /** Sync entity-reference span text after an entity is renamed. */
-  syncEntities(entities: Entity[]): void {
-    this.entities.set(entities.filter(e => !e.deleted && !e.archived));
-    const synced = this.syncEntityReferences(this.editorContent, this.entities());
-    if (synced !== this.editorContent) {
-      this.editorContent = synced;
-      if (this.editorRef) this.editorRef.nativeElement.innerHTML = synced;
-    }
   }
 
   /** Wrap the current selection in a note-indicator span.
@@ -2999,7 +2993,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
 
   private getReferenceType(entity: Entity, text: string): EntityReference {
     if (text === entity.name) return 'full-name';
-    const refs = this.resolvedRefs(entity);
+    const refs = resolveEntityNames(entity);
     if (refs.title) {
       if (text === `${refs.title} ${entity.name}`) return 'title-full-name';
       if (refs.lastName && text === `${refs.title} ${refs.lastName}`) return 'title-last-name';
@@ -3010,54 +3004,15 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     return 'other';
   }
 
-  private getTextForReferenceType(entity: Entity, refType: EntityReference): string {
-    const refs = this.resolvedRefs(entity);
-    switch (refType) {
-      case 'first-name': return refs.firstName || entity.name;
-      case 'last-name': return refs.lastName || entity.name;
-      case 'nickname': return refs.nickname || entity.name;
-      case 'title-full-name': return refs.title ? `${refs.title} ${entity.name}` : entity.name;
-      case 'title-last-name': return refs.title && refs.lastName ? `${refs.title} ${refs.lastName}` : entity.name;
-      case 'other': return '';
-      default: return entity.name;
-    }
-  }
-
-  private syncEntityReferences(html: string, entities: Entity[]): string {
-    if (!html) return html;
-    const div = document.createElement('div');
-    div.innerHTML = html;
-    div.querySelectorAll<HTMLElement>('span[data-id][data-reference-type]').forEach(span => {
-      const entity = entities.find(e => e.id === span.getAttribute('data-id'));
-      if (!entity) return;
-      const refType = span.getAttribute('data-reference-type') as EntityReference;
-      if (refType === 'other') return;
-      const expected = this.getTextForReferenceType(entity, refType);
-      if (span.textContent !== expected) span.textContent = expected;
-    });
-    return div.innerHTML;
-  }
-
-  private resolvedRefs(entity: Entity): { title?: string; firstName?: string; lastName?: string; nickname?: string } {
-    if (entity.type !== 'PERSON') return { nickname: entity.nickname };
-    const parts = entity.name.trim().split(/\s+/);
-    return {
-      title: entity.title,
-      firstName: entity.firstName || (parts.length >= 2 ? parts[0] : undefined),
-      lastName: entity.lastName || (parts.length >= 2 ? parts[parts.length - 1] : undefined),
-      nickname: entity.nickname,
-    };
-  }
-
   private allRefsFor(entity: Entity): string[] {
-    const refs = this.resolvedRefs(entity);
+    const refs = resolveEntityNames(entity);
     const titleFullName = refs.title ? `${refs.title} ${entity.name}` : undefined;
     const titleLastName = refs.title && refs.lastName ? `${refs.title} ${refs.lastName}` : undefined;
     return [entity.name, refs.firstName, refs.lastName, refs.nickname, titleFullName, titleLastName, ...(entity.aliases ?? [])].filter((v): v is string => !!v);
   }
 
   private getPreferredText(entity: Entity): string {
-    const refs = this.resolvedRefs(entity);
+    const refs = resolveEntityNames(entity);
     switch (entity.preferredReference) {
       case 'first-name': return refs.firstName || entity.name;
       case 'last-name': return refs.lastName || entity.name;
@@ -3165,7 +3120,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   }
 
   private buildEntityVariants(entity: Entity): { text: string; refType: EntityReference }[] {
-    const refs = this.resolvedRefs(entity);
+    const refs = resolveEntityNames(entity);
     const pairs: { text: string; refType: EntityReference }[] = [];
     const seen = new Set<string>();
     const add = (text: string | undefined, refType: EntityReference) => {

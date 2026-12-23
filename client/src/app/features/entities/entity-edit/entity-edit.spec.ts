@@ -63,6 +63,15 @@ describe('EntityEditComponent profile photo', () => {
     expect(cmp.draft()?.originalUrl).toBe('https://blob/o.png');
   });
 
+  it('saves matching first and last names when only the name was edited', () => {
+    const cmp = create({ ...ENTITY, name: 'Alanzo Mendoza', firstName: 'Alanzo', lastName: 'Mendoza' }, false);
+    const saved: Entity[] = [];
+    cmp.save.subscribe(e => saved.push(e));
+    cmp.update('name', 'Alonzo Mendoza');
+    cmp.onSave();
+    expect(saved[0]).toMatchObject({ name: 'Alonzo Mendoza', firstName: 'Alonzo', lastName: 'Mendoza' });
+  });
+
   it('keeps other unsaved edits in the draft', () => {
     setProfilePhoto.mockReturnValue(of(ENTITY));
     const cmp = create(ENTITY, false);

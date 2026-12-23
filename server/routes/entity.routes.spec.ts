@@ -9,7 +9,8 @@ jest.mock('openai', () => ({
   AzureOpenAI: jest.fn(() => ({ chat: { completions: { create: jest.fn() } } })),
 }));
 jest.mock('../services/storage', () => ({ deleteBlob: jest.fn() }));
-jest.mock('../services/chapter-chunks', () => ({ searchChapterChunks: jest.fn() }));
+jest.mock('../services/chapter-chunks', () => ({ searchChapterChunks: jest.fn(), reindexChapterChunks: jest.fn(async () => []) }));
+jest.mock('../services/chapter-summary', () => ({ refreshChapterSummary: jest.fn(async () => null) }));
 jest.mock('../services/timeline-event-chunks', () => ({ deleteTimelineEventChunksForEntity: jest.fn() }));
 
 import entityRoutes from './entity.routes';
@@ -100,6 +101,48 @@ describe('entity routes — owner guard', () => {
       expect(res.body.name).toBe('Narrator');
       expect(res.body.isNarrator).toBe(true);
       expect(res.body.personality).toBe('wry');
+    });
+
+    describe('carrying a rename into the text', () => {
+      const ref = (id: string, type: string, text: string) =>
+        `<span data-id="${id}" data-reference-type="${type}" class="entity-reference">${text}</span>`;
+      const rename = (body: object) =>
+        request(app).put('/api/entities/e-a').set('x-test-user', USER_A).send({ type: 'PERSON', seriesId: 's-a', ...body });
+
+      beforeEach(() => {
+        fake.container('books').seed(
+          { id: 'b-a', seriesId: 's-a', owner: USER_A },
+          { id: 'b-other', seriesId: 's-other', owner: USER_A },
+        );
+        fake.container('chapters').seed(
+          { id: 'c1', bookId: 'b-a', owner: USER_A, modifiedAt: 'then', content: `<p>${ref('e-a', 'full-name', 'Arthur')} sat.</p>` },
+          { id: 'c2', bookId: 'b-a', owner: USER_A, content: `<p>${ref('e-z', 'full-name', 'Arthur')} sat.</p>` },
+          { id: 'c3', bookId: 'b-other', owner: USER_A, content: ref('e-a', 'full-name', 'Arthur') },
+          { id: 'c4', bookId: 'b-a', owner: USER_B, content: ref('e-a', 'full-name', 'Arthur') },
+        );
+        fake.container('book-notes').seed({ id: 'n1', bookId: 'b-a', owner: USER_A, content: ref('e-a', 'full-name', 'Arthur') });
+      });
+
+      it('updates the series’ chapters and notes, and nothing else', async () => {
+        expect((await rename({ name: 'Artur' })).status).toBe(200);
+        const content = (c: string, id: string) => fake.container(c).get(id)!['content'];
+        expect(content('chapters', 'c1')).toBe(`<p>${ref('e-a', 'full-name', 'Artur')} sat.</p>`);
+        expect(content('book-notes', 'n1')).toBe(ref('e-a', 'full-name', 'Artur'));
+        expect(content('chapters', 'c2')).toContain('Arthur');
+        expect(content('chapters', 'c3')).toContain('Arthur');
+        expect(content('chapters', 'c4')).toContain('Arthur');
+      });
+
+      it('leaves modifiedAt alone so an unsaved local draft is not discarded', async () => {
+        await rename({ name: 'Artur' });
+        expect(fake.container('chapters').get('c1')!['modifiedAt']).toBe('then');
+      });
+
+      it('repairs text an earlier rename missed when the entity is saved again', async () => {
+        fake.container('chapters').seed({ id: 'c1', bookId: 'b-a', owner: USER_A, content: ref('e-a', 'full-name', 'Arturo') });
+        await rename({ name: 'Arthur' });
+        expect(fake.container('chapters').get('c1')!['content']).toBe(ref('e-a', 'full-name', 'Arthur'));
+      });
     });
   });
 

@@ -23,6 +23,7 @@ import { ChapterVersionService } from './chapter-version.service';
 import { Chapter, ChapterNote, noteAnchorExcerpt, OutlineItem } from '@shared/models/chapter.model';
 import { ChatSessionSummary } from '@shared/models';
 import { Entity } from '@shared/models/entity.model';
+import { syncEntityReferences } from '@shared/models/entity-names';
 import { EntityQuote } from '@shared/models';
 import { BookService } from '@app/features/books/book.service';
 import { EntityService } from '@app/features/entities/entity.service';
@@ -137,6 +138,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
   private routeSub?: Subscription;
   private chapterSyncSub?: Subscription;
   private draftAcceptedSub?: Subscription;
+  private entityUpdatedSub?: Subscription;
   /** Guards async callbacks that outlive a navigation away from the editor. */
   private destroyed = false;
 
@@ -510,6 +512,8 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
   }
 
   private initSubscriptions(): void {
+    this.entityUpdatedSub = this.entityService.updated$.subscribe(e => this.onEntityUpdated(e));
+
     this.chapterSyncSub = this.chapterSync.updates$.subscribe(async update => {
       const current = this.chapter();
       if (!current || current.id !== update.id) return;
@@ -964,7 +968,8 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     this.saving.set(true);
     const author = this.userSettings.displayName() || this.authService.currentUser()?.name || undefined;
     const results = await Promise.all(dirty.map(slot => new Promise<{ slot: BookSlot; warnings: ContentFilterWarning[] | undefined } | null>(resolve => {
-      const content = slot.content;
+      // A draft of a chapter that was never scrolled into view may predate a rename.
+      const content = syncEntityReferences(slot.content, this.entities());
       const outline = slot.outline.filter(item => item.text.trim() !== '');
       this.chapterService.update({ ...slot.chapter, content, notes: slot.notes, outline }).subscribe({
         next: async saved => {
@@ -1036,6 +1041,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     this.routeSub?.unsubscribe();
     this.chapterSyncSub?.unsubscribe();
     this.draftAcceptedSub?.unsubscribe();
+    this.entityUpdatedSub?.unsubscribe();
     this.editorReview.clear();
     this.headerService.clear();
     if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer);
@@ -2225,11 +2231,35 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
 
   saveEntityEdit(entity: Entity): void {
     this.entityService.update(entity).subscribe({
-      next: (updated) => {
-        this.entities.update(list => list.map(e => e.id === updated.id ? updated : e));
-        this.editingEntity.set(null);
-      },
+      next: () => this.editingEntity.set(null),
     });
+  }
+
+  /**
+   * An entity was saved, here or from another panel. The server has already
+   * renamed it in the stored chapters; do the same to the copies held here, so
+   * a later save doesn't put the old name back.
+   */
+  private onEntityUpdated(updated: Entity): void {
+    const previous = this.entities().filter(e => e.id === updated.id);
+    if (previous.length === 0) return;
+    const sync = (html: string) => syncEntityReferences(html, [updated], previous);
+
+    // Mounted editors update their own text when the list changes.
+    this.entities.update(list => list.map(e => e.id === updated.id ? updated : e));
+    if (this.lastSavedContent !== null) this.lastSavedContent = sync(this.lastSavedContent);
+    this.chapter.update(ch => (ch?.content ? { ...ch, content: sync(ch.content) } : ch));
+
+    for (const slot of this.bookSlots.values()) {
+      slot.content = sync(slot.content);
+      slot.savedContent = sync(slot.savedContent);
+      if (slot.chapter.id === this.chapter()?.id) continue;
+      if (this.dirtyChapterIds().has(slot.chapter.id)) this.writeSlotDraft(slot);
+      else slot.draftContent = slot.content;
+    }
+    // The open chapter's draft comes from its live editor, not the slot's copy.
+    if (this.hasDraft()) this.scheduleDraftSave();
+    this.bookChapters.update(list => list.map(c => ({ ...c, content: sync(c.content) })));
   }
 
   archiveEntityEdit(id: string): void {

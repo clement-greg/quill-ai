@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Observable, defer, map, retry, switchMap, throwError, timeout, timer } from 'rxjs';
+import { Observable, Subject, defer, map, retry, switchMap, tap, throwError, timeout, timer } from 'rxjs';
 import { Entity, EntityPhoto } from '@shared/models/entity.model';
 import { TrackedGenerationJob } from '@shared/models/generation-job.model';
 
@@ -94,6 +94,10 @@ export class EntityService {
   private http = inject(HttpClient);
   private readonly apiUrl = '/api/entities';
 
+  private readonly updatedSubject = new Subject<Entity>();
+  /** Every entity saved through update(), so open text can follow a rename. */
+  readonly updated$ = this.updatedSubject.asObservable();
+
   getAll(): Observable<Entity[]> {
     return this.http.get<Entity[]>(this.apiUrl);
   }
@@ -115,7 +119,8 @@ export class EntityService {
   }
 
   update(entity: Entity): Observable<Entity> {
-    return this.http.put<Entity>(`${this.apiUrl}/${entity.id}`, entity);
+    return this.http.put<Entity>(`${this.apiUrl}/${entity.id}`, entity)
+      .pipe(tap(saved => this.updatedSubject.next(saved)));
   }
 
   delete(id: string): Observable<void> {
