@@ -5,8 +5,9 @@ import { AzureSpeechClient, AzureVoice } from './azure-speech-client';
 import { AzureSpeechEngine } from './azure-speech-engine';
 import { NativeSpeechEngine } from './native-speech-engine';
 import {
-  EngineStatus, isAzureVoice, PLAYHEAD_TEXT_MAX, ReadAloudCast, ReadAloudChapter, ReadAloudPlayhead, ReadAloudSegment, ReadAloudState, ReadAloudVoice, SpeechEngine,
+  EngineStatus, isAzureVoice, isCloudVoice, isElevenVoice, PLAYHEAD_TEXT_MAX, ReadAloudCast, ReadAloudChapter, ReadAloudPlayhead, ReadAloudSegment, ReadAloudState, ReadAloudVoice, SpeechEngine,
 } from './read-aloud.model';
+import { PremiumSpeechClient, PremiumVoice } from './premium-speech-client';
 import { buildSegments, findSegmentIndex, nextChapterStart, previousChapterStart, sortVoices } from './read-aloud-segments';
 import { RoutedSpeechEngine } from './routed-speech-engine';
 import { WebSpeechEngine } from './web-speech-engine';
@@ -46,7 +47,7 @@ export interface ReadAloudStartOptions {
   chapterId?: string;
   /** Paragraph to start at within that chapter; omitted or -1 starts with the chapter title. */
   blockIndex?: number | null;
-  /** The series' character voices (Microsoft voices only). The narrator's voice
+  /** The series' character voices (online voices only). The narrator's voice
    *  replaces the reader's for narration; characters' dialogue uses theirs. */
   cast?: ReadAloudCast | null;
 }
@@ -56,6 +57,7 @@ export interface ReadAloudStartOptions {
 export class ReadAloudService {
   private readonly engine = inject(SPEECH_ENGINE);
   private readonly azure = inject(AzureSpeechClient);
+  private readonly premium = inject(PremiumSpeechClient);
   private readonly storage = safeStorage(inject(DOCUMENT).defaultView);
 
   readonly supported = this.engine !== null;
@@ -73,6 +75,12 @@ export class ReadAloudService {
   readonly azureDefaultId = signal<string | null>(null);
   /** Every Microsoft voice, in all languages, for the voice gallery. */
   readonly azureCatalog = signal<AzureVoice[]>([]);
+  /** Premium (ElevenLabs) voices are on: the server has a key and this engine can play them. */
+  readonly premiumEnabled = signal(false);
+  /** The premium voices ready to use, in all languages. */
+  readonly premiumVoices = signal<PremiumVoice[]>([]);
+  /** Every voice with a known name, to look one up by id. */
+  readonly knownVoices = computed<ReadAloudVoice[]>(() => [...this.azureCatalog(), ...this.premiumVoices(), ...this.voices()]);
   /** Microsoft voices the reader pinned, so the player's voice menu lists them. */
   readonly pinnedVoices = signal<readonly string[]>(readPinned(this.storage));
   /** The reader's language, e.g. "en-US". */
@@ -85,10 +93,12 @@ export class ReadAloudService {
   /** Character voices of what's loaded, when this engine can play them. */
   readonly cast = signal<ReadAloudCast | null>(null);
   /** The narrator's own voice, which reads narration in place of `voiceId` while
-   *  set (and Microsoft voices are available). */
+   *  set (and voices of its kind are available). */
   readonly narratorVoiceId = computed(() => {
     const id = this.cast()?.narratorVoiceId;
-    return id && isAzureVoice(id) && this.azureCatalog().length ? id : null;
+    if (isAzureVoice(id)) return this.azureCatalog().length ? id! : null;
+    if (isElevenVoice(id)) return this.premiumEnabled() ? id! : null;
+    return null;
   });
 
   /** True while a queue is loaded (the player bar is showing). */
@@ -129,6 +139,7 @@ export class ReadAloudService {
   constructor() {
     // Learn early whether Microsoft voices are on, so the first play already uses Jane.
     if (this.engine?.supportsAzure) void this.loadAzureVoices();
+    if (this.engine?.supportsEleven) void this.loadPremiumVoices();
     this.engine?.setListener({
       progress: index => this.index.set(index),
       state: state => {
@@ -270,12 +281,12 @@ export class ReadAloudService {
   async loadVoices(): Promise<void> {
     if (!this.engine || this.voicesLoaded) return;
     const language = this.storage ? navigatorLanguage() : 'en-US';
-    const [device] = await Promise.all([this.engine.getVoices(), this.loadAzureVoices()]);
+    const [device] = await Promise.all([this.engine.getVoices(), this.loadAzureVoices(), this.loadPremiumVoices()]);
     const voices = sortVoices(device, language);
     this.voicesLoaded = voices.length > 0;
     this.voices.set(voices);
     const saved = this.voiceId();
-    if (saved && !isAzureVoice(saved) && voices.length && !voices.some(v => v.id === saved)) this.voiceId.set(null);
+    if (saved && !isCloudVoice(saved) && voices.length && !voices.some(v => v.id === saved)) this.voiceId.set(null);
   }
 
   /** Fetches the Microsoft voices (once) and makes Jane the voice for readers who never picked one. */
@@ -293,6 +304,25 @@ export class ReadAloudService {
       // Microsoft voices were switched off on the server: fall back to the device.
       this.voiceId.set(null);
     }
+  }
+
+  /** Fetches the premium voices (once, unless `refresh`). */
+  private async loadPremiumVoices(refresh = false): Promise<void> {
+    if (!this.engine?.supportsEleven) return;
+    const { enabled, voices } = await this.premium.voices(refresh);
+    // A failed refresh keeps the voices already listed.
+    if (refresh && !enabled) return;
+    this.premiumEnabled.set(enabled);
+    this.premiumVoices.set(voices);
+    if (isElevenVoice(this.voiceId()) && !enabled) {
+      // Premium voices were switched off on the server: back to the default.
+      this.voiceId.set((await this.azure.voices()).defaultVoiceId);
+    }
+  }
+
+  /** Call after a voice was added to the account. */
+  refreshPremiumVoices(): Promise<void> {
+    return this.loadPremiumVoices(true);
   }
 
   private applySettingChange(): void {
@@ -318,11 +348,13 @@ export class ReadAloudService {
     });
   }
 
-  /** Character voices are Microsoft voices, so only engines that play those get them. */
+  /** Character voices are online voices, so only engines that play those get them. */
   private usableCast(cast: ReadAloudCast | null | undefined): ReadAloudCast | null {
-    if (!cast || !this.engine?.supportsAzure) return null;
-    const voices = Object.fromEntries(Object.entries(cast.voices).filter(([, id]) => isAzureVoice(id)));
-    const narratorVoiceId = isAzureVoice(cast.narratorVoiceId) ? cast.narratorVoiceId : null;
+    const engine = this.engine;
+    if (!cast || !engine?.supportsAzure) return null;
+    const playable = (id: string | null | undefined) => isAzureVoice(id) || (isElevenVoice(id) && !!engine.supportsEleven);
+    const voices = Object.fromEntries(Object.entries(cast.voices).filter(([, id]) => playable(id)));
+    const narratorVoiceId = playable(cast.narratorVoiceId) ? cast.narratorVoiceId! : null;
     const rates = Object.fromEntries(Object.entries(cast.rates ?? {}).filter(([, r]) => validRate(r)));
     const narratorRate = validRate(cast.narratorRate) ? cast.narratorRate : null;
     const usable = Object.keys(voices).length || narratorVoiceId || Object.keys(rates).length || narratorRate;

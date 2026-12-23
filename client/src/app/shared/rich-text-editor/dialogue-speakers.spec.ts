@@ -48,7 +48,7 @@ describe('DialogueSpeakersComponent', () => {
       providers: [
         { provide: DialogueTaggingService, useValue: tagging },
         { provide: DialogueHighlightsService, useValue: { visible: signal(visible), focusedSpeaker, update, remove } },
-        { provide: ReadAloudService, useValue: { azureCatalog: signal([{ id: 'azure:Ann', name: 'Ann Neural' }]) } },
+        { provide: ReadAloudService, useValue: { knownVoices: signal([{ id: 'azure:Ann', name: 'Ann Neural' }]) } },
       ],
     });
     const fixture = TestBed.createComponent(DialogueSpeakersComponent);

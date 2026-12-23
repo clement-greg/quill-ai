@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { ReadAloudService, SPEECH_ENGINE } from './read-aloud.service';
 import { AzureSpeechClient, AzureVoices } from './azure-speech-client';
+import { PremiumSpeechClient, PremiumVoices } from './premium-speech-client';
 import { SpeechEngine, SpeechEngineListener } from './read-aloud.model';
 import { dialogueBlocks } from './dialogue-paragraphs';
 
@@ -322,6 +323,54 @@ describe('ReadAloudService', () => {
       });
       await TestBed.inject(ReadAloudService).loadVoices();
       expect(client.voices).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('premium voices', () => {
+    const ROGER = { id: 'eleven:roger', name: 'Roger', lang: 'en', quality: 'premium', provider: 'elevenlabs' };
+    const JANE = 'azure:en-US-JaneNeural';
+
+    function setupPremium(enabled: boolean, saved: string, supportsEleven = true) {
+      localStorage.clear();
+      localStorage.setItem('quill_read_aloud_voice_web', saved);
+      const { engine } = fakeEngine();
+      const premium = { voices: vi.fn(async () => ({ enabled, voices: enabled ? [ROGER] : [] }) as PremiumVoices) };
+      TestBed.configureTestingModule({ providers: [
+        { provide: SPEECH_ENGINE, useValue: { ...engine, supportsAzure: true, supportsEleven } },
+        { provide: AzureSpeechClient, useValue: { voices: async () => ({ enabled: true, defaultVoiceId: JANE, voices: [] }) } },
+        { provide: PremiumSpeechClient, useValue: premium },
+      ] });
+      return { svc: TestBed.inject(ReadAloudService), engine, premium };
+    }
+
+    it('keeps a saved premium voice, and names it', async () => {
+      const { svc } = setupPremium(true, ROGER.id);
+      await svc.loadVoices();
+      expect(svc.voiceId()).toBe(ROGER.id);
+      expect(svc.knownVoices().find(v => v.id === ROGER.id)?.name).toBe('Roger');
+    });
+
+    it('returns to the default Microsoft voice when they are switched off', async () => {
+      const { svc } = setupPremium(false, ROGER.id);
+      await svc.loadVoices();
+      expect(svc.voiceId()).toBe(JANE);
+    });
+
+    it('reads narration and characters in premium voices', async () => {
+      const { svc, engine } = setupPremium(true, JANE);
+      await svc.loadVoices();
+      svc.start(BOOK, { bookTitle: '', cast: { narratorVoiceId: ROGER.id, voices: { ann: 'eleven:ann' } } });
+      expect(svc.cast()?.voices).toEqual({ ann: 'eleven:ann' });
+      expect(engine.play).toHaveBeenCalledWith(expect.objectContaining({ voiceId: ROGER.id }));
+    });
+
+    it('leaves them out on an older iPhone app that can\'t play them', async () => {
+      const { svc, engine, premium } = setupPremium(true, JANE, false);
+      await svc.loadVoices();
+      expect(premium.voices).not.toHaveBeenCalled();
+      svc.start(BOOK, { bookTitle: '', cast: { narratorVoiceId: ROGER.id, voices: { ann: 'eleven:ann', bob: 'azure:Bob' } } });
+      expect(svc.cast()?.voices).toEqual({ bob: 'azure:Bob' });
+      expect(engine.play).toHaveBeenCalledWith(expect.objectContaining({ voiceId: JANE }));
     });
   });
 

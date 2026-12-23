@@ -8,7 +8,7 @@ enum Chime { case listening, heard }
 /// Says Quill's side of the conversation.
 @MainActor
 protocol VoiceSpeaking: AnyObject {
-    /// The web app's voice id: "azure:" plus a Microsoft voice, or a device voice.
+    /// The web app's voice id: "azure:" plus a Microsoft voice, "eleven:" plus a premium one, or a device voice.
     var voiceId: String? { get set }
     /// Returns when it has been said, or `stop` cut it short.
     func speak(_ text: String) async
@@ -16,12 +16,12 @@ protocol VoiceSpeaking: AnyObject {
     func chime(_ chime: Chime)
 }
 
-/// Speaks with a Microsoft voice, or the phone's own if that can't be fetched.
+/// Speaks with an online voice, or the phone's own if that can't be fetched.
 @MainActor
 final class VoiceSpeaker: NSObject, VoiceSpeaking {
     /// Matches DEFAULT_AZURE_VOICE in server/services/azure-speech.ts.
     private static let defaultVoice = SpeechController.azurePrefix + "en-US-JaneNeural"
-    /// Longest wait for a Microsoft voice before using the phone's.
+    /// Longest wait for an online voice before using the phone's.
     private static let fetchLimit: Duration = .seconds(12)
 
     var voiceId: String?
@@ -41,8 +41,7 @@ final class VoiceSpeaker: NSObject, VoiceSpeaking {
         stop()
         let gen = generation
         let voice = voiceId ?? Self.defaultVoice
-        guard voice.hasPrefix(SpeechController.azurePrefix) else { await speakOnDevice(text, voice: voice); return }
-        let name = String(voice.dropFirst(SpeechController.azurePrefix.count))
+        guard let name = SpeechController.serverVoice(voice) else { await speakOnDevice(text, voice: voice); return }
         let pieces = SpeechController.pieces(of: text)
         let audio = pieces.map { piece in Task { try await Self.fetch(piece, voice: name) } }
         defer { audio.forEach { $0.cancel() } }
@@ -53,7 +52,7 @@ final class VoiceSpeaker: NSObject, VoiceSpeaking {
                 try await play(data)
             } catch {
                 guard gen == generation else { return }
-                log.error("Microsoft voice failed: \(error.localizedDescription, privacy: .public)")
+                log.error("Online voice failed: \(error.localizedDescription, privacy: .public)")
                 await speakOnDevice(pieces[i...].joined(separator: " "), voice: nil)
                 return
             }

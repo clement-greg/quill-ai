@@ -1,9 +1,14 @@
 import { Router, Request, Response } from 'express';
 import { getContainer } from '../services/cosmos';
 import { listBlobs, deleteBlob } from '../services/storage';
+import { BACKUP_PREFIX } from '../services/database-backup';
+import { SPEECH_CACHE_PREFIX } from '../services/elevenlabs';
 import { Entity } from '../../shared/models/entity.model';
 
 const router = Router();
+
+/** Blobs that aren't entity photos, so cleaning those up must never delete them. */
+const KEPT_PREFIXES = ['folder-files/', BACKUP_PREFIX, SPEECH_CACHE_PREFIX];
 
 /**
  * POST /api/backfill/series
@@ -97,8 +102,8 @@ router.post('/series', async (req: Request, res: Response) => {
  * Deletes any blobs in Azure storage that were once entity photos but are no
  * longer referenced by any entity document in Cosmos DB.
  *
- * Only targets UUID-named image blobs (no "folder-files/" prefix). Blobs used
- * for folder file attachments are left untouched.
+ * Only targets UUID-named image blobs. Folder file attachments, database
+ * backups and cached premium speech (KEPT_PREFIXES) are left untouched.
  *
  * Returns { deleted: string[], kept: number } so the caller can audit what was removed.
  */
@@ -133,7 +138,7 @@ router.post('/cleanup-entity-photos', async (req: Request, res: Response) => {
     // List all blobs and delete any entity-image blobs that are no longer referenced
     const allBlobs = await listBlobs();
     const toDelete = allBlobs.filter(
-      name => !name.startsWith('folder-files/') && !referencedBlobNames.has(name)
+      name => !KEPT_PREFIXES.some(prefix => name.startsWith(prefix)) && !referencedBlobNames.has(name)
     );
 
     await Promise.allSettled(toDelete.map(name => deleteBlob(name)));

@@ -1,4 +1,4 @@
-import { AzureSpeechEngine, segmentPieces } from './azure-speech-engine';
+import { AzureSpeechEngine, segmentPieces, withinPremiumBudget } from './azure-speech-engine';
 import { ReadAloudSegment, SpeechEngineListener, SpeechPlayRequest } from './read-aloud.model';
 
 const seg = (text: string, blockIndex = 0): ReadAloudSegment =>
@@ -8,6 +8,7 @@ function fakeAudio() {
   return {
     src: '',
     paused: true,
+    playbackRate: 1,
     onended: null as (() => void) | null,
     play: vi.fn(function (this: { paused: boolean }) { this.paused = false; return Promise.resolve(); }),
     pause: vi.fn(function (this: { paused: boolean }) { this.paused = true; }),
@@ -48,6 +49,28 @@ describe('AzureSpeechEngine', () => {
     expect(audio.src).toBe('blob:1');
     expect(audio.play).toHaveBeenCalled();
     expect(listener.state).toHaveBeenLastCalledWith('playing');
+  });
+
+  it('fetches premium voices at normal speed and speeds them up while playing', async () => {
+    const { engine, audio, source } = setup();
+    engine.play(request({ voiceId: 'eleven:abc', narrationRate: 1.2 }));
+    await flush();
+    expect(source).toHaveBeenCalledWith('First', 'eleven:abc', 1, expect.any(AbortSignal));
+    expect(audio.playbackRate).toBe(1.5);
+    // Microsoft audio already comes at the reader's speed.
+    engine.play(request());
+    await flush();
+    expect(audio.playbackRate).toBe(1);
+  });
+
+  it('reads whole paragraphs with premium voices, and limits what is paid for ahead', () => {
+    const long = 'Some words here. '.repeat(40).trim();
+    expect(segmentPieces(seg(long), 'eleven:abc')).toHaveLength(1);
+    expect(segmentPieces(seg(long), 'azure:Jane').length).toBeGreaterThan(1);
+    const piece = (voiceId: string, chars: number) => ({ text: 'x'.repeat(chars), voiceId, rate: 1 });
+    expect(withinPremiumBudget([piece('eleven:a', 600), piece('eleven:a', 10)])).toHaveLength(1);
+    expect(withinPremiumBudget([piece('eleven:a', 40), piece('eleven:b', 40), piece('eleven:a', 900)])).toHaveLength(3);
+    expect(withinPremiumBudget([piece('azure:a', 600), piece('azure:a', 600), piece('azure:a', 600)])).toHaveLength(3);
   });
 
   it('moves on when a paragraph ends, reusing the prefetched audio, then goes idle', async () => {

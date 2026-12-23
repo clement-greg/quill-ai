@@ -12,8 +12,7 @@ describe('ReadAloudSettingsComponent', () => {
     const ra = {
       rate: signal(1),
       voiceId: signal(voiceId),
-      voices: signal([v('ava', 'Ava')]),
-      azureCatalog: signal([v('azure:jane', 'Jane')]),
+      knownVoices: signal([v('azure:jane', 'Jane'), v('ava', 'Ava')]),
       loadVoices: vi.fn().mockResolvedValue(undefined),
       setRate: vi.fn(),
     };

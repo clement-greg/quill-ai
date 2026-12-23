@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Quill_AI
 
@@ -93,5 +94,49 @@ final class AzurePiecesTests: XCTestCase {
         XCTAssertEqual(SpeechController.speed(1.5, 1.1), 1.65)
         XCTAssertEqual(SpeechController.speed(2.75, 1.25), 3)
         XCTAssertEqual(SpeechController.speed(0.5, 0.8), 0.5)
+    }
+
+    // MARK: Premium (ElevenLabs) voices
+
+    func testServerVoiceNames() {
+        XCTAssertEqual(SpeechController.serverVoice("azure:en-US-JaneNeural"), "en-US-JaneNeural")
+        XCTAssertEqual(SpeechController.serverVoice("eleven:abc"), "eleven:abc")
+        XCTAssertNil(SpeechController.serverVoice("com.apple.voice.Ava"))
+    }
+
+    func testPremiumVoicesReadWholeParagraphsAndMixWithMicrosoftOnes() {
+        let long = (1...6).map(sentence).joined(separator: " ")
+        XCTAssertEqual(SpeechController.voicedPieces(of: segment(long), narration: "eleven:abc"), [AzurePiece(text: long, voice: "eleven:abc")])
+        let parts = [VoicedPart(text: "\"Hi.\"", voiceId: "eleven:ann"), VoicedPart(text: " Said Ann.", voiceId: nil)]
+        XCTAssertEqual(SpeechController.voicedPieces(of: segment("x", parts: parts), narration: "Jane").map(\.voice), ["eleven:ann", "Jane"])
+    }
+
+    func testFetchingAheadStopsOnceEnoughPremiumTextIsQueued() {
+        func piece(_ voice: String, _ chars: Int) -> AzurePiece { AzurePiece(text: String(repeating: "x", count: chars), voice: voice) }
+        XCTAssertEqual(SpeechController.withinPremiumBudget([piece("eleven:a", 600), piece("eleven:a", 9)]).count, 1)
+        XCTAssertEqual(SpeechController.withinPremiumBudget([piece("eleven:a", 40), piece("eleven:b", 40), piece("eleven:a", 900)]).count, 3)
+        XCTAssertEqual(SpeechController.withinPremiumBudget([piece("Jane", 600), piece("Jane", 600), piece("Jane", 600)]).count, 3)
+    }
+
+    func testRenderChangesSpeedAndSampleRateButNotPitchOrLoudness() throws {
+        // Two seconds of a 440 Hz tone at Microsoft's 24 kHz.
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1))
+        let tone = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000))
+        tone.frameLength = 48_000
+        for n in 0..<48_000 { tone.floatChannelData![0][n] = Float(0.5 * sin(2 * .pi * 440 * Double(n) / 24_000)) }
+
+        for (speed, seconds) in [(1.0, 2.0), (2.0, 1.1), (0.8, 2.6)] {
+            let out = try SpeechController.render([tone], speed: speed)
+            XCTAssertTrue(out.allSatisfy { $0.format.sampleRate == 44_100 && $0.format.channelCount == 1 })
+            let samples = out.flatMap { Array(UnsafeBufferPointer(start: $0.floatChannelData![0], count: Int($0.frameLength))) }
+            XCTAssertEqual(Double(samples.count) / 44_100, seconds, accuracy: 0.01, "speed \(speed)")
+            // As loud as it was: 0.5 / √2.
+            let rms = (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
+            XCTAssertEqual(rms, 0.354, accuracy: 0.02, "speed \(speed)")
+            // Upward zero crossings in the middle half second.
+            let middle = samples[(samples.count / 2 - 11_025)..<(samples.count / 2 + 11_025)]
+            let crossings = zip(middle, middle.dropFirst()).filter { $0 < 0 && $1 >= 0 }.count
+            XCTAssertEqual(Double(crossings) * 2, 440, accuracy: 12, "speed \(speed)")
+        }
     }
 }

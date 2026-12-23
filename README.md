@@ -80,6 +80,16 @@ Powers Google Search-grounded lookups, used by the chapter fact check to verify 
 | `googleAIStudio.model` | `GOOGLE_AI_STUDIO_MODEL` |
 | `googleAIStudio.searchModel` | `GOOGLE_AI_STUDIO_SEARCH_MODEL` |
 
+### ElevenLabs — optional
+Premium read-aloud voices, offered beside the Microsoft ones on the web and in the iPhone app. Without a key they simply aren't listed. The key needs the text-to-speech permission, plus Voices read (and write, to add library voices).
+
+Each paragraph is paid for once per voice: its MP3 is kept (encrypted) in Blob Storage under `speech-cache/`, named by a hash of the voice, model and text. Editing a paragraph changes the hash, so only that paragraph is spoken again. Audio is recorded at normal speed and sped up by the player, so changing speed costs nothing.
+
+| Config Key | Environment Variable |
+|---|---|
+| `elevenLabs.apiKey` | `ELEVENLABS_API_KEY` |
+| `elevenLabs.model` (default `eleven_turbo_v2_5`) | `ELEVENLABS_MODEL` |
+
 ### Google Identity Services
 Handles user authentication. Users sign in with their Google account; the server verifies the Google ID token and issues a short-lived custom JWT.
 

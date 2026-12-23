@@ -91,4 +91,9 @@ describe('NativeSpeechEngine', () => {
     expect(setup().engine.supportsAzure).toBe(false);
     expect(setup({ azure: true }).engine.supportsAzure).toBe(true);
   });
+
+  it('offers premium voices only when the app says it can play them', () => {
+    expect(setup({ azure: true }).engine.supportsEleven).toBe(false);
+    expect(setup({ azure: true, elevenLabs: true }).engine.supportsEleven).toBe(true);
+  });
 });

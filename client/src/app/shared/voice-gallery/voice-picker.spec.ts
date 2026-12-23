@@ -1,10 +1,10 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ReadAloudService } from '@app/core/read-aloud/read-aloud.service';
-import { VoiceGalleryComponent } from './voice-gallery';
+import { VoiceBrowserComponent } from './voice-browser';
 import { VoicePickerComponent } from './voice-picker';
 
-@Component({ selector: 'app-voice-gallery', template: '<div class="fake-gallery"></div>' })
+@Component({ selector: 'app-voice-browser', template: '<div class="fake-gallery"></div>' })
 class FakeGalleryComponent {}
 
 const JANE = { id: 'azure:en-US-JaneNeural', name: 'Jane', lang: 'en-US', quality: 'premium', provider: 'azure' };
@@ -17,6 +17,8 @@ describe('VoicePickerComponent', () => {
       voiceId: signal<string | null>(voiceId),
       voices: signal([{ id: 'ava', name: 'Ava', lang: 'en-US', quality: 'premium' }]),
       azureCatalog: signal(azure ? [JANE] : []),
+      premiumEnabled: signal(false),
+      knownVoices: signal([...(azure ? [JANE] : []), { id: 'ava', name: 'Ava' }]),
       loadVoices: vi.fn().mockResolvedValue(undefined),
       setVoice: vi.fn(),
     };
@@ -25,7 +27,7 @@ describe('VoicePickerComponent', () => {
       providers: [{ provide: ReadAloudService, useValue: ra }],
     });
     TestBed.overrideComponent(VoicePickerComponent, {
-      remove: { imports: [VoiceGalleryComponent] },
+      remove: { imports: [VoiceBrowserComponent] },
       add: { imports: [FakeGalleryComponent] },
     });
     const fixture = TestBed.createComponent(VoicePickerComponent);

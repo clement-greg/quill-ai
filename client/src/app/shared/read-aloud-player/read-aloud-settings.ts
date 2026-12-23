@@ -44,7 +44,7 @@ export class ReadAloudSettingsComponent {
 
   readonly selectedVoiceName = computed(() => {
     const id = this.ra.voiceId();
-    return [...this.ra.azureCatalog(), ...this.ra.voices()].find(v => v.id === id)?.name ?? 'System default';
+    return this.ra.knownVoices().find(v => v.id === id)?.name ?? 'System default';
   });
 
   constructor() {

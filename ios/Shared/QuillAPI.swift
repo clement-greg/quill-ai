@@ -119,7 +119,8 @@ enum QuillAPI {
     }
 
     /// MP3 of `text` spoken by a Microsoft Azure voice (its short name, e.g.
-    /// "en-US-JaneNeural") at `rate` (1 = normal), for the read-aloud player.
+    /// "en-US-JaneNeural"), or a premium one ("eleven:<id>", which ignores the
+    /// rate: the player changes its speed), at `rate` (1 = normal), for the read-aloud player.
     static func speechAudio(text: String, voice: String, rate: Double) async throws -> Data {
         let token = try await speechTokens.token()
         let body: [String: Any] = ["text": text, "voice": voice, "rate": rate]
@@ -130,7 +131,7 @@ enum QuillAPI {
             (data, response) = try await post("/api/speech/synthesize", body: body, token: try await speechTokens.token())
         }
         guard (200..<300).contains(response.statusCode) else {
-            throw QuillAPIError.server(message(from: data, fallback: "Couldn't load the Microsoft voice."))
+            throw QuillAPIError.server(message(from: data, fallback: "Couldn't load the voice."))
         }
         return data
     }

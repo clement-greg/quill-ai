@@ -14,7 +14,7 @@ export interface ReadAloudChapter {
 export interface ReadAloudCast {
   /** The narrator's voice: used for narration instead of the reader's voice. */
   narratorVoiceId?: string | null;
-  /** Entity id → Microsoft voice id, for characters that have one. */
+  /** Entity id → online (Microsoft or premium) voice id, for characters that have one. */
   voices: Readonly<Record<string, string>>;
   /** Entity id → speed relative to the reader's, for characters with their own speed. */
   rates?: Readonly<Record<string, number>>;
@@ -62,8 +62,8 @@ export interface ReadAloudVoice {
   /** BCP 47 tag, e.g. "en-US". */
   lang: string;
   quality: VoiceQuality;
-  /** Set for Microsoft Azure neural voices (spoken by the server, not the device). */
-  provider?: 'azure';
+  /** Set for voices spoken by the server, not the device: Microsoft Azure's, or premium ElevenLabs ones. */
+  provider?: 'azure' | 'elevenlabs';
 }
 
 /** Voice ids of Microsoft Azure voices are their Azure short name behind this prefix. */
@@ -71,6 +71,18 @@ export const AZURE_VOICE_PREFIX = 'azure:';
 
 export function isAzureVoice(id: string | null | undefined): boolean {
   return !!id?.startsWith(AZURE_VOICE_PREFIX);
+}
+
+/** Voice ids of premium (ElevenLabs) voices are their ElevenLabs id behind this prefix. */
+export const ELEVEN_VOICE_PREFIX = 'eleven:';
+
+export function isElevenVoice(id: string | null | undefined): boolean {
+  return !!id?.startsWith(ELEVEN_VOICE_PREFIX);
+}
+
+/** Spoken by the server (Microsoft or ElevenLabs) rather than the device. */
+export function isCloudVoice(id: string | null | undefined): boolean {
+  return isAzureVoice(id) || isElevenVoice(id);
 }
 
 export type ReadAloudState = 'idle' | 'playing' | 'paused';
@@ -100,6 +112,8 @@ export interface SpeechEngine {
   readonly kind: 'web' | 'native';
   /** Can speak Microsoft Azure voices (ids starting with AZURE_VOICE_PREFIX). */
   readonly supportsAzure?: boolean;
+  /** Can speak premium ElevenLabs voices (ids starting with ELEVEN_VOICE_PREFIX). */
+  readonly supportsEleven?: boolean;
   setListener(listener: SpeechEngineListener): void;
   getVoices(): Promise<ReadAloudVoice[]>;
   /** Called synchronously from a click so a later async play() is still allowed

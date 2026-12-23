@@ -1,0 +1,126 @@
+<div class="vg-filters">
+  <mat-form-field class="vg-search" appearance="outline" subscriptSizing="dynamic">
+    <mat-label>Search by name, accent or style</mat-label>
+    <mat-icon matPrefix>search</mat-icon>
+    <input matInput type="search" [value]="filter().search" (input)="setSearch($any($event.target).value)" />
+  </mat-form-field>
+
+  <mat-form-field class="pv-select" appearance="outline" subscriptSizing="dynamic">
+    <mat-label>Language</mat-label>
+    <mat-select [value]="filter().language" (selectionChange)="update({ language: $event.value })">
+      <mat-option value="">Any language</mat-option>
+      @for (lang of languages; track lang.value) { <mat-option [value]="lang.value">{{ lang.label }}</mat-option> }
+    </mat-select>
+  </mat-form-field>
+
+  <mat-form-field class="pv-select" appearance="outline" subscriptSizing="dynamic">
+    <mat-label>Age</mat-label>
+    <mat-select [value]="filter().age" (selectionChange)="update({ age: $event.value })">
+      <mat-option value="">Any age</mat-option>
+      <mat-option value="young">Young</mat-option>
+      <mat-option value="middle_aged">Middle aged</mat-option>
+      <mat-option value="old">Old</mat-option>
+    </mat-select>
+  </mat-form-field>
+
+  <mat-button-toggle-group class="vg-toggle" [value]="filter().gender" (change)="update({ gender: $event.value })"
+    aria-label="Gender" hideSingleSelectionIndicator>
+    <mat-button-toggle value="">Any</mat-button-toggle>
+    <mat-button-toggle value="female">Female</mat-button-toggle>
+    <mat-button-toggle value="male">Male</mat-button-toggle>
+    <mat-button-toggle value="neutral">Neutral</mat-button-toggle>
+  </mat-button-toggle-group>
+</div>
+
+<mat-chip-listbox class="vg-tags" aria-label="Filter by use">
+  @for (use of useCases; track use.value) {
+    <mat-chip-option [selected]="filter().useCase === use.value" (click)="toggleUseCase(use.value)">{{ use.label }}</mat-chip-option>
+  }
+</mat-chip-listbox>
+
+@if (filtered()) {
+  <button mat-button type="button" class="pv-clear" (click)="clearFilters()">Clear filters</button>
+}
+
+@if (error(); as problem) { <p class="vg-error" role="alert">{{ problem }}</p> }
+
+<h5 class="pv-heading">Your voices <span class="pv-count">{{ mine().length }}</span></h5>
+@if (!mine().length) { <p class="vg-empty">None of your voices match. Try the library below.</p> }
+<ul class="vg-grid">
+  @for (voice of mine(); track voice.id) {
+    @let selected = voice.id === currentId();
+    <li class="vg-card" [class.selected]="selected">
+      <button type="button" class="vg-choose pv-choose" (click)="choose(voice.id)" [attr.aria-pressed]="selected"
+        [attr.aria-label]="'Use ' + voice.name + ', ' + meta(voice)">
+        <ng-container [ngTemplateOutlet]="details" [ngTemplateOutletContext]="{ $implicit: voice }" />
+        @if (selected) { <span class="vg-selected"><mat-icon>check_circle</mat-icon> Selected</span> }
+      </button>
+      <ng-container [ngTemplateOutlet]="play" [ngTemplateOutletContext]="{ $implicit: voice }" />
+    </li>
+  }
+</ul>
+
+<div class="pv-library-head">
+  <div>
+    <h5 class="pv-heading">ElevenLabs library</h5>
+    <p class="pv-note">Adding a voice saves it to your ElevenLabs account and uses one of its voice slots.</p>
+  </div>
+  <mat-button-toggle-group class="vg-toggle" [value]="filter().category" (change)="update({ category: $event.value })"
+    aria-label="Recording quality" hideSingleSelectionIndicator>
+    <mat-button-toggle value="">Any quality</mat-button-toggle>
+    <mat-button-toggle value="high_quality">Studio</mat-button-toggle>
+  </mat-button-toggle-group>
+  <mat-form-field class="pv-select" appearance="outline" subscriptSizing="dynamic">
+    <mat-label>Sort by</mat-label>
+    <mat-select [value]="sort()" (selectionChange)="setSort($event.value)">
+      @for (option of sorts; track option.value) { <mat-option [value]="option.value">{{ option.label }}</mat-option> }
+    </mat-select>
+  </mat-form-field>
+</div>
+
+<ul class="vg-grid" [attr.aria-busy]="searching()">
+  @for (voice of library(); track voice.id) {
+    <li class="vg-card">
+      <div class="vg-choose pv-choose pv-library-card">
+        <ng-container [ngTemplateOutlet]="details" [ngTemplateOutletContext]="{ $implicit: voice }" />
+        <span class="pv-add">
+          <button mat-stroked-button type="button" (click)="addAndUse(voice)" [disabled]="adding() !== null"
+            [attr.aria-label]="'Add and use ' + voice.name">
+            {{ adding() === voice.id ? 'Adding…' : 'Add & use' }}
+          </button>
+          @if (voice.creditRate > 1) { <span class="vg-more">Costs {{ voice.creditRate }}× the credits</span> }
+        </span>
+      </div>
+      <ng-container [ngTemplateOutlet]="play" [ngTemplateOutletContext]="{ $implicit: voice }" />
+    </li>
+  }
+</ul>
+<p class="vg-empty" aria-live="polite">
+  @if (searching()) { Searching the library… } @else if (!library().length && !error()) { No more voices in the library match. }
+</p>
+@if (hasMore() && !searching()) {
+  <div class="vg-more-row">
+    <button mat-stroked-button type="button" (click)="searchLibrary(true)">Show more</button>
+  </div>
+}
+
+<ng-template #details let-voice>
+  <span class="vg-avatar" [class]="'vg-' + (voice.gender || 'neutral')" aria-hidden="true">{{ voice.name.charAt(0) }}</span>
+  <span class="vg-heading">
+    <span class="vg-name">{{ voice.name }}<span class="vg-badge">Premium</span></span>
+    <span class="vg-meta">{{ meta(voice) }}</span>
+  </span>
+  <span class="pv-about">{{ voice.tagline || voice.description }}</span>
+  @if (voice.useCase) { <span class="vg-card-tags"><span class="vg-tag">{{ useCaseLabel(voice) }}</span></span> }
+</ng-template>
+
+<ng-template #play let-voice>
+  @if (voice.previewUrl) {
+    <div class="vg-actions">
+      <button mat-icon-button type="button" class="vg-play" (click)="preview(voice)"
+        [attr.aria-label]="(previewing() === voice.id ? 'Stop sample of ' : 'Play a sample of ') + voice.name">
+        <mat-icon>{{ previewing() === voice.id ? 'stop' : 'play_arrow' }}</mat-icon>
+      </button>
+    </div>
+  }
+</ng-template>
