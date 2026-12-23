@@ -57,6 +57,19 @@ final class VoiceTextTests: XCTestCase {
         XCTAssertEqual(WakePhrase.count(in: t.text), 3)
     }
 
+    func testOnlyTheVoiceChannelIsRecognized() throws {
+        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 3))
+        for interleaved in [false, true] {
+            let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, interleaved: interleaved, channelLayout: layout)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4))
+            buffer.frameLength = 4
+            for c in 0..<3 { for i in 0..<4 { buffer.floatChannelData![c][i * buffer.stride] = Float(c * 10 + i) } }
+            let voice = try XCTUnwrap(MicFeed.voice(in: buffer))
+            XCTAssertEqual(voice.format.channelCount, 1)
+            XCTAssertEqual((0..<4).map { voice.floatChannelData![0][$0] }, [0, 1, 2, 3])
+        }
+    }
+
     func testSoundalikesOfHeyQuill() {
         var t = TranscriptAccumulator()
         t.update("Play")
@@ -415,6 +428,33 @@ final class VoiceConversationTests: XCTestCase {
         await wait("explained") { voice.isPresented }
         XCTAssertFalse(voice.keepListening)
         XCTAssertTrue(voice.needsSettings)
+    }
+
+    func testTheBookStaysPausedForTheWholeConversation() async {
+        let voice = make()
+        reading.isReading = true
+        await wait("standby") { voice.phase == .standby }
+        listener.onTranscript?("Hey Quill who is Elara")
+        XCTAssertFalse(reading.isReading, "Paused as soon as it's called")
+        await wait("follow-up") { self.asked.count == 1 && voice.phase == .listening }
+        XCTAssertFalse(reading.isReading, "Paused while waiting for a follow-up")
+        reading.isReading = true // As when Siri lets go of the audio.
+        await wait("paused again") { !self.reading.isReading }
+        XCTAssertEqual(voice.phase, .listening)
+        await wait("resumed at the end") { voice.phase == .standby && self.reading.isReading }
+    }
+
+    func testHeyQuillIsAnsweredAfterTheRecognizerIsRefreshed() async {
+        let voice = make(patience: .milliseconds(60))
+        voice.setKeepListening(true)
+        await wait("standby") { voice.phase == .standby }
+        listener.onTranscript?("Hey Quill")
+        XCTAssertEqual(voice.phase, .listening)
+        await wait("nothing asked") { voice.phase == .standby }
+        listener.onTranscript?("")
+        XCTAssertEqual(voice.phase, .standby)
+        listener.onTranscript?("Hey Quill")
+        XCTAssertEqual(voice.phase, .listening)
     }
 
     func testTheSwitchExplainsWhenItCantTurnOn() async {

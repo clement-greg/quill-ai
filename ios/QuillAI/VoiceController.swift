@@ -70,6 +70,7 @@ final class VoiceController: ObservableObject {
     /// Tells the web page whether the microphone is on, and the switch.
     var onStatus: (([String: Any]) -> Void)?
     var status: [String: Any] { ["active": phase != .off, "listening": keepListening] }
+    private var isConversing: Bool { phase != .off && phase != .standby }
     var canKeepListening: Bool { listener.worksOnDevice }
 
     private let listener: VoiceListening
@@ -209,6 +210,16 @@ final class VoiceController: ObservableObject {
         lastUsed = Date()
         if !reading.isLoaded { declined = false }
         listenWithBook()
+        // The book can start by itself mid-conversation (it does after Siri
+        // lets go of the audio). Once it has finished starting, hold it until the end.
+        if isConversing, reading.isReading { Task { holdReading() } }
+    }
+
+    /// Keeps the book quiet while Quill and the author talk; `finishWithReading` picks it up again.
+    private func holdReading() {
+        guard isConversing, reading.isReading else { return }
+        pausedReading = true
+        reading.pause()
     }
 
     /// Waits for "Hey Quill" while a book is read, so a note can be added at any
@@ -342,6 +353,8 @@ final class VoiceController: ObservableObject {
     }
 
     private func transcriptChanged(_ text: String) {
+        // Started over: any "Hey Quill" from here on is a new one.
+        if text.isEmpty { wakePhrases = 0; return }
         switch phase {
         case .standby, .speaking:
             let calls = WakePhrase.count(in: text)
@@ -469,9 +482,8 @@ final class VoiceController: ObservableObject {
 
     private func phaseChanged() {
         log.info("Voice mode: \(self.phase.rawValue, privacy: .public)")
-        let conversing = phase != .off && phase != .standby
-        if AudioSession.conversing != conversing {
-            AudioSession.conversing = conversing
+        if AudioSession.conversing != isConversing {
+            AudioSession.conversing = isConversing
             // Quieten or restore other apps' audio. (Off already released it.)
             if phase != .off, !interrupted { try? AudioSession.activate() }
         }
