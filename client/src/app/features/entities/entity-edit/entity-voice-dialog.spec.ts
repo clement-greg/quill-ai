@@ -14,6 +14,7 @@ describe('EntityVoiceDialogComponent', () => {
         id: 'azure:Jane', name: 'Jane', lang: 'en-US', localeName: 'English (United States)', quality: 'premium',
         provider: 'azure', gender: 'Female', hd: false, multilingual: false, personalities: [], scenarios: [],
       }]),
+      premiumEnabled: signal(false),
       voiceId: signal('azure:Other'),
       pinnedVoices: signal<string[]>([]),
       state: signal('idle'),

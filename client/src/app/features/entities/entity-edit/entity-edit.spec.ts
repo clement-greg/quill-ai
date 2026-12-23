@@ -115,7 +115,9 @@ describe('EntityEditComponent read-aloud voice', () => {
   };
   let open: ReturnType<typeof vi.fn>;
 
-  function setup(catalog: unknown[] = [ANDREW]) {
+  const ROGER = { id: 'eleven:abc', name: 'Roger', lang: 'en', quality: 'premium', provider: 'elevenlabs' };
+
+  function setup(catalog: unknown[] = [ANDREW], premium: unknown[] = []) {
     open = vi.fn();
     TestBed.configureTestingModule({
       providers: [
@@ -124,7 +126,9 @@ describe('EntityEditComponent read-aloud voice', () => {
           provide: UserSettingsService,
           useValue: stubService<UserSettingsService>({ genderOptions: signal([]), raceOptions: signal([]), orientationOptions: signal([]) }),
         },
-        { provide: ReadAloudService, useValue: { azureCatalog: signal(catalog), loadVoices: vi.fn() } },
+        { provide: ReadAloudService, useValue: {
+          azureCatalog: signal(catalog), premiumVoices: signal(premium), premiumEnabled: signal(premium.length > 0), loadVoices: vi.fn(),
+        } },
         { provide: MatDialog, useValue: { open } },
         { provide: Router, useValue: stubService<Router>() },
       ],
@@ -145,9 +149,17 @@ describe('EntityEditComponent read-aloud voice', () => {
     expect(create({ ...ENTITY, isNarrator: true }).voiceName()).toBe("The reader's own voice");
   });
 
-  it('only offers voices when Microsoft voices are available', () => {
+  it('only offers voices when the server has some', () => {
     setup([]);
     expect(create(ENTITY).voicesAvailable()).toBe(false);
+  });
+
+  it('offers and names premium voices', () => {
+    setup([], [ROGER]);
+    const cmp = create({ ...ENTITY, voiceId: ROGER.id });
+    expect(cmp.voicesAvailable()).toBe(true);
+    expect(cmp.voiceName()).toBe('Roger · Premium');
+    expect(create({ ...ENTITY, voiceId: 'eleven:gone' }).voiceName()).toBe('Premium voice');
   });
 
   it('sets the picked voice, clears it for the default, and keeps it when the dialog is dismissed', () => {

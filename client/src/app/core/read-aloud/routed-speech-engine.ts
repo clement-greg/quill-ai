@@ -1,15 +1,16 @@
-import { isAzureVoice, ReadAloudVoice, SpeechEngine, SpeechEngineListener, SpeechPlayRequest } from './read-aloud.model';
+import { isCloudVoice, ReadAloudVoice, SpeechEngine, SpeechEngineListener, SpeechPlayRequest } from './read-aloud.model';
 
 const NOOP_LISTENER: SpeechEngineListener = { progress: () => {}, state: () => {}, error: () => {} };
 
 /**
  * The browser's player: device voices through the Web Speech API, Microsoft
- * voices through Azure. Each play goes to whichever engine owns its voice, and
+ * and premium voices through the server. Each play goes to whichever engine owns its voice, and
  * only that engine's events reach the player.
  */
 export class RoutedSpeechEngine implements SpeechEngine {
   readonly kind = 'web' as const;
   readonly supportsAzure = true;
+  readonly supportsEleven = true;
   private listener = NOOP_LISTENER;
   private active: SpeechEngine;
 
@@ -39,7 +40,7 @@ export class RoutedSpeechEngine implements SpeechEngine {
   }
 
   play(request: SpeechPlayRequest): void {
-    const target = isAzureVoice(request.voiceId) ? this.azure : this.device;
+    const target = isCloudVoice(request.voiceId) ? this.azure : this.device;
     if (target !== this.active) {
       const previous = this.active;
       this.active = target;

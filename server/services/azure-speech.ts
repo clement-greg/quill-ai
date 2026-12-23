@@ -77,7 +77,8 @@ function toVoice(v: AzureVoiceListEntry): AzureVoice {
 }
 
 export class SpeechServiceError extends Error {
-  constructor(message: string, readonly status: number) {
+  /** `publicMessage` is shown to the reader in place of the generic one. */
+  constructor(message: string, readonly status: number, readonly publicMessage?: string) {
     super(message);
   }
 }

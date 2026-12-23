@@ -1,6 +1,6 @@
 import { inject, Injectable, Injector } from '@angular/core';
 import { AuthFetchService } from '@app/core/services/auth-fetch.service';
-import { AZURE_VOICE_PREFIX, ReadAloudVoice } from './read-aloud.model';
+import { AZURE_VOICE_PREFIX, isAzureVoice, ReadAloudVoice } from './read-aloud.model';
 
 /** What GET /api/speech/voices answers. */
 interface VoicesResponse {
@@ -54,17 +54,18 @@ export class AzureSpeechClient {
     return this.voicesRequest;
   }
 
-  /** MP3 of `text` spoken by `voiceId` (a player id, with the azure: prefix) at `rate`. */
+  /** MP3 of `text` spoken by `voiceId` (a player id, with its prefix) at `rate`.
+   *  Premium voices always come at normal speed: the player changes it. */
   async synthesize(text: string, voiceId: string, rate: number, signal?: AbortSignal): Promise<Blob> {
     const res = await this.http.fetch('/api/speech/synthesize', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voice: voiceId.slice(AZURE_VOICE_PREFIX.length), rate }),
+      body: JSON.stringify({ text, voice: isAzureVoice(voiceId) ? voiceId.slice(AZURE_VOICE_PREFIX.length) : voiceId, rate }),
       signal,
     });
     if (!res.ok) {
       const body = await res.json().catch(() => null) as { error?: string } | null;
-      throw new Error(body?.error ?? `Microsoft voice failed (${res.status}).`);
+      throw new Error(body?.error ?? `The voice failed (${res.status}).`);
     }
     return res.blob();
   }

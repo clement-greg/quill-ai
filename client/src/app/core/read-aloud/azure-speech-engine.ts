@@ -1,4 +1,4 @@
-import { ReadAloudSegment, ReadAloudVoice, SpeechEngine, SpeechEngineListener, SpeechPlayRequest } from './read-aloud.model';
+import { isElevenVoice, ReadAloudSegment, ReadAloudVoice, SpeechEngine, SpeechEngineListener, SpeechPlayRequest } from './read-aloud.model';
 import { splitIntoChunks } from './read-aloud-segments';
 
 /** Fetches a paragraph's audio: MP3 of `text` in `voiceId` at `rate`. */
@@ -14,6 +14,11 @@ const MAX_CACHED = 16;
 export const AZURE_PIECE_CHARS = 250;
 /** Pieces fetched ahead of the one playing. */
 const LOOKAHEAD = 3;
+/** Premium voices read a whole paragraph (up to this) per request: they generate quickly,
+ *  sound better with more to go on, and it's what the server caches. */
+export const PREMIUM_PIECE_CHARS = 1000;
+/** Premium text fetched ahead before stopping, since it's paid for even if it's never heard. */
+const PREMIUM_LOOKAHEAD_CHARS = 500;
 /** Gap after a paragraph, and a longer one after a chapter title. */
 const PARAGRAPH_GAP_MS = 250;
 const TITLE_GAP_MS = 600;
@@ -25,7 +30,7 @@ interface CachedAudio {
   controller: AbortController;
 }
 
-/** A piece of a paragraph to fetch and play: up to AZURE_PIECE_CHARS in one voice. */
+/** A piece of a paragraph to fetch and play, in one voice. */
 export interface AzurePiece {
   text: string;
   voiceId: string;
@@ -44,7 +49,7 @@ const MAX_RATE = 3;
 export function segmentPieces(segment: ReadAloudSegment, narrationVoice: string, narrationRate = 1): AzurePiece[] {
   const parts = segment.parts ?? [{ text: segment.text, voiceId: null }];
   return parts.flatMap(part =>
-    splitIntoChunks(part.text, AZURE_PIECE_CHARS)
+    splitIntoChunks(part.text, isElevenVoice(part.voiceId ?? narrationVoice) ? PREMIUM_PIECE_CHARS : AZURE_PIECE_CHARS)
       // A part can be left with just punctuation (the full stop after a thought): nothing to say.
       .filter(text => !segment.parts || /[\p{L}\p{N}]/u.test(text))
       .map(text => ({
@@ -56,7 +61,7 @@ export function segmentPieces(segment: ReadAloudSegment, narrationVoice: string,
 }
 
 /**
- * Plays Microsoft Azure neural voices in the browser: each paragraph is split
+ * Plays Microsoft Azure and premium (ElevenLabs) voices in the browser: each paragraph is split
  * into sentence-sized pieces, the server turns each into MP3, and they play in
  * turn through one <audio> element. The next few pieces are fetched while one
  * plays, so slow (HD) voices don't leave gaps.
@@ -64,6 +69,7 @@ export function segmentPieces(segment: ReadAloudSegment, narrationVoice: string,
 export class AzureSpeechEngine implements SpeechEngine {
   readonly kind = 'web' as const;
   readonly supportsAzure = true;
+  readonly supportsEleven = true;
   private listener = NOOP_LISTENER;
   private request: SpeechPlayRequest | null = null;
   private index = 0;
@@ -213,6 +219,10 @@ export class AzureSpeechEngine implements SpeechEngine {
       }, isTitle ? TITLE_GAP_MS : PARAGRAPH_GAP_MS);
     };
     this.audio.src = url;
+    // Azure speaks at the requested speed; premium audio is always recorded at 1×, so one
+    // cached copy serves every speed. (Browsers keep the pitch.)
+    const playing = this.pieces[piece]!;
+    this.audio.playbackRate = isElevenVoice(playing.voiceId) ? pieceRate(playing, request) : 1;
     this.loaded = true;
     try {
       await this.audio.play();
@@ -223,11 +233,11 @@ export class AzureSpeechEngine implements SpeechEngine {
 
   /** The next LOOKAHEAD pieces after the one playing, into the following paragraphs. */
   private upcoming(request: SpeechPlayRequest): AzurePiece[] {
-    const out = this.pieces.slice(this.piece + 1, this.piece + 1 + LOOKAHEAD);
-    for (let i = this.index + 1; out.length < LOOKAHEAD && i < request.segments.length; i++) {
-      out.push(...segmentPieces(request.segments[i]!, request.voiceId ?? '', request.narrationRate).slice(0, LOOKAHEAD - out.length));
+    const next = this.pieces.slice(this.piece + 1, this.piece + 1 + LOOKAHEAD);
+    for (let i = this.index + 1; next.length < LOOKAHEAD && i < request.segments.length; i++) {
+      next.push(...segmentPieces(request.segments[i]!, request.voiceId ?? '', request.narrationRate).slice(0, LOOKAHEAD - next.length));
     }
-    return out;
+    return withinPremiumBudget(next);
   }
 
   private fail(generation: number, err: unknown): void {
@@ -237,13 +247,14 @@ export class AzureSpeechEngine implements SpeechEngine {
     const blocked = err instanceof DOMException && err.name === 'NotAllowedError';
     this.listener.error(blocked
       ? 'The browser blocked audio. Press play again.'
-      : `Microsoft voice stopped: ${err instanceof Error ? err.message : 'unknown error'}`);
+      : `${isElevenVoice(this.pieces[this.piece]?.voiceId) ? 'Premium' : 'Microsoft'} voice stopped: ${err instanceof Error ? err.message : 'unknown error'}`);
     this.listener.state('paused');
   }
 
   /** Object URL of a piece's audio, fetched once per voice and speed. */
-  private fetch({ text, voiceId, rate: relative }: AzurePiece, request: SpeechPlayRequest): Promise<string> {
-    const rate = Math.min(MAX_RATE, Math.max(MIN_RATE, Math.round(request.rate * relative * 100) / 100));
+  private fetch(piece: AzurePiece, request: SpeechPlayRequest): Promise<string> {
+    const { text, voiceId } = piece;
+    const rate = isElevenVoice(voiceId) ? 1 : pieceRate(piece, request);
     const key = `${voiceId}\n${rate}\n${text}`;
     const hit = this.cache.get(key);
     if (hit) {
@@ -273,6 +284,23 @@ export class AzureSpeechEngine implements SpeechEngine {
     entry.controller.abort();
     entry.url.then(u => this.urls.revokeObjectURL(u), () => {});
   }
+}
+
+/** The speed a piece is heard at: the reader's times its own, within what the server accepts. */
+function pieceRate(piece: AzurePiece, request: SpeechPlayRequest): number {
+  return Math.min(MAX_RATE, Math.max(MIN_RATE, Math.round(request.rate * piece.rate * 100) / 100));
+}
+
+/** The pieces up to where enough premium text is queued; the next one is always kept, to avoid a gap. */
+export function withinPremiumBudget(pieces: readonly AzurePiece[]): AzurePiece[] {
+  const out: AzurePiece[] = [];
+  let chars = 0;
+  for (const piece of pieces) {
+    if (chars >= PREMIUM_LOOKAHEAD_CHARS) break;
+    out.push(piece);
+    if (isElevenVoice(piece.voiceId)) chars += piece.text.length;
+  }
+  return out;
 }
 
 let silentUrl: string | null = null;

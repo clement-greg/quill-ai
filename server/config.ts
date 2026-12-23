@@ -28,6 +28,15 @@ interface AppConfig {
     /** Azure region the Speech resource lives in (e.g. "westus"). */
     region?: string;
   };
+  /**
+   * ElevenLabs, for the read-aloud player's premium voices. Optional — they
+   * aren't offered when no key is set.
+   */
+  elevenLabs?: {
+    apiKey?: string;
+    /** Text-to-speech model; defaults to ELEVEN_MODEL_DEFAULT (services/elevenlabs.ts). */
+    model?: string;
+  };
   foundry: {
     projectId: string;
     endpoint: string;
@@ -112,6 +121,10 @@ function loadConfig(): AppConfig {
     speechService: {
       apiKey: process.env['SPEECH_SERVICE_API_KEY'],
       region: process.env['SPEECH_SERVICE_REGION'] || SPEECH_SERVICE_REGION_DEFAULT,
+    },
+    elevenLabs: {
+      apiKey: process.env['ELEVENLABS_API_KEY'],
+      model: process.env['ELEVENLABS_MODEL'],
     },
     foundry: {
       projectId: process.env['FOUNDRY_PROJECT_ID']!,

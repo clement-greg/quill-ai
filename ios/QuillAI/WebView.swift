@@ -88,6 +88,7 @@ struct WebView: UIViewRepresentable {
             },
             speech: Object.freeze({
               azure: true,
+              elevenLabs: true,
               voices: function () { return call('speechVoices'); },
               status: function () { return call('speechStatus'); },
               play: function (request) { post({ type: 'speechPlay', request: request }); },

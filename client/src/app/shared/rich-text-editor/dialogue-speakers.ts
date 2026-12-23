@@ -93,7 +93,7 @@ export class DialogueSpeakersComponent implements OnDestroy {
   readonly voiceName = computed(() => {
     const s = this.speaker();
     if (s?.kind !== 'entity' || !s.entity.voiceId) return null;
-    const voice = this.readAloud.azureCatalog().find(v => v.id === s.entity.voiceId);
+    const voice = this.readAloud.knownVoices().find(v => v.id === s.entity.voiceId);
     return voice ? displayName(voice) : null;
   });
   readonly options = computed(() => {

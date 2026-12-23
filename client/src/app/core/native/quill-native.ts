@@ -69,6 +69,8 @@ export interface NativeSpeechStatus {
 export interface QuillNativeSpeech {
   /** The app can speak Microsoft Azure voices (fetched from the server); absent in older builds. */
   azure?: boolean;
+  /** The app can speak premium ElevenLabs voices; absent in older builds. */
+  elevenLabs?: boolean;
   voices(): Promise<{ id: string; name: string; lang: string; quality: 'default' | 'enhanced' | 'premium' }[]>;
   play(request: {
     segments: NativeSpeechSegment[];

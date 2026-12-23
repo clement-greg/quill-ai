@@ -105,6 +105,17 @@ final class SpeechController: NSObject {
 
     /// Voice ids the web app uses for Microsoft Azure voices: this prefix plus the Azure short name.
     nonisolated static let azurePrefix = "azure:"
+    /// Voice ids of premium (ElevenLabs) voices: this prefix plus the ElevenLabs id.
+    nonisolated static let elevenPrefix = "eleven:"
+
+    /// What the server calls an online voice: a Microsoft voice's short name, or
+    /// a premium voice's id with its prefix. Nil for the phone's own voices.
+    nonisolated static func serverVoice(_ id: String) -> String? {
+        if id.hasPrefix(azurePrefix) { return String(id.dropFirst(azurePrefix.count)) }
+        return isPremium(id) ? id : nil
+    }
+
+    nonisolated static func isPremium(_ voice: String) -> Bool { voice.hasPrefix(elevenPrefix) }
 
     static func voices() -> [[String: Any]] {
         AVSpeechSynthesisVoice.speechVoices()
@@ -297,8 +308,8 @@ final class SpeechController: NSObject {
         renderingDone = false
         advancePending = false
         activateSession()
-        if let voiceId, voiceId.hasPrefix(Self.azurePrefix) {
-            speakAzure(at: i, voice: String(voiceId.dropFirst(Self.azurePrefix.count)))
+        if let voice = voiceId.flatMap(Self.serverVoice) {
+            speakAzure(at: i, voice: voice)
             return
         }
         let utterance = AVSpeechUtterance(string: segments[i].text)
@@ -330,20 +341,23 @@ final class SpeechController: NSObject {
         setState(.playing)
     }
 
-    // MARK: Microsoft (Azure) voices
+    // MARK: Online voices (Microsoft Azure and premium ElevenLabs)
 
     /// Speaks the paragraph a sentence or two at a time: each piece's audio is
     /// fetched from the server (a few ahead of the one playing), decoded and
     /// queued on the same player as device voices, so skipping, interruptions
     /// and the lock screen all work the same. Pieces keep slow HD voices, which
     /// take about as long to generate as the audio lasts, from leaving long
-    /// silences. (No word timing: Azure's REST API doesn't return it, so notes
-    /// land at the paragraph.)
+    /// silences. Premium voices are quick, and read a paragraph at a time. (No
+    /// word timing: the server doesn't return it, so notes land at the paragraph.)
     private func speakAzure(at i: Int, voice: String) {
         let gen = generation
         let rate = self.rate
         let narrationRate = self.narrationRate
         let pieces = Self.voicedPieces(of: segments[i], narration: voice, narrationRate: narrationRate)
+        // Premium audio differs in sample rate from Microsoft's, and changing format
+        // mid-paragraph would drop what's queued: with any, convert it all to one.
+        let convert = pieces.contains { Self.isPremium($0.voice) }
         // Then the start of the next paragraphs, to fetch ahead into them.
         var following: [AzurePiece] = []
         for next in segments.indices where next > i && following.count < Self.azureLookahead {
@@ -353,7 +367,7 @@ final class SpeechController: NSObject {
         // No utterance for this paragraph: a late didFinish from an earlier one mustn't end it.
         currentUtterance = nil
         segmentStartedAt = Date()
-        log.info("Speaking segment \(i, privacy: .public) with Microsoft voice (\(pieces.count, privacy: .public) pieces)")
+        log.info("Speaking segment \(i, privacy: .public) with an online voice (\(pieces.count, privacy: .public) pieces)")
         onEvent?(["type": "progress", "index": i])
         setState(.playing)
         azureTask = Task { [weak self] in
@@ -361,10 +375,15 @@ final class SpeechController: NSObject {
                 for (n, piece) in pieces.enumerated() {
                     guard let me = self, gen == me.generation else { return }
                     let current = me.azureAudio(text: piece.text, voice: piece.voice, rate: Self.speed(rate, piece.rate))
-                    let ahead = Array((pieces.dropFirst(n + 1) + following).prefix(Self.azureLookahead))
+                    let ahead = Self.withinPremiumBudget(Array((pieces.dropFirst(n + 1) + following).prefix(Self.azureLookahead)))
                     ahead.forEach { _ = me.azureAudio(text: $0.text, voice: $0.voice, rate: Self.speed(rate, $0.rate)) }
                     let data = try await current.value
-                    let buffers = try await Task.detached { try Self.decode(mp3: data) }.value
+                    // The server records premium voices at 1× only, so one cached copy serves every speed.
+                    let speed = Self.isPremium(piece.voice) ? Self.speed(rate, piece.rate) : 1
+                    let buffers = try await Task.detached {
+                        let decoded = try Self.decode(mp3: data)
+                        return convert ? try Self.render(decoded, speed: speed) : decoded
+                    }.value
                     guard let me = self, gen == me.generation else { return }
                     buffers.forEach { me.receive($0, generation: gen) }
                 }
@@ -372,12 +391,12 @@ final class SpeechController: NSObject {
                 me.renderingFinished(generation: gen)
             } catch {
                 guard let self, gen == self.generation, !(error is CancellationError) else { return }
-                log.error("Microsoft voice failed: \(error.localizedDescription, privacy: .public)")
+                log.error("Online voice failed: \(error.localizedDescription, privacy: .public)")
                 self.halt()
                 // Play tries this paragraph again.
                 self.needsRestart = true
                 self.resumeFrames = 0
-                self.onEvent?(["type": "error", "message": "Microsoft voice stopped: \(error.localizedDescription)"])
+                self.onEvent?(["type": "error", "message": "The voice stopped: \(error.localizedDescription)"])
                 self.setState(.paused)
             }
         }
@@ -385,6 +404,7 @@ final class SpeechController: NSObject {
 
     /// A piece's audio: the fetch already under way (or done) for it, else a new one.
     private func azureAudio(text: String, voice: String, rate: Double) -> Task<Data, Error> {
+        let rate = Self.isPremium(voice) ? 1 : rate
         let key = "\(voice)|\(rate)|\(text)"
         if let task = azureFetches[key] { return task }
         let task = Task { try await QuillAPI.speechAudio(text: text, voice: voice, rate: rate) }
@@ -407,20 +427,34 @@ final class SpeechController: NSObject {
 
     nonisolated static func voicedPieces(of segment: SpeechSegment, narration: String, narrationRate: Double = 1) -> [AzurePiece] {
         guard let parts = segment.parts, !parts.isEmpty else {
-            return pieces(of: segment.text).map { AzurePiece(text: $0, voice: narration, rate: narrationRate) }
+            return pieces(of: segment.text, max: pieceLimit(narration)).map { AzurePiece(text: $0, voice: narration, rate: narrationRate) }
         }
         return parts.flatMap { part -> [AzurePiece] in
-            let own = part.voiceId.flatMap { id in
-                id.hasPrefix(azurePrefix) ? String(id.dropFirst(azurePrefix.count)) : nil
-            }
+            let own = part.voiceId.flatMap(serverVoice)
             let voice = own ?? narration
             // A character's own speed, else narration (and voiceless speakers) at the narrator's.
             let rate = part.rate ?? (own != nil ? 1 : narrationRate)
-            return pieces(of: part.text)
+            return pieces(of: part.text, max: pieceLimit(voice))
                 // A part can be left with just punctuation (the full stop after a thought): nothing to say.
                 .filter { $0.contains(where: { $0.isLetter || $0.isNumber }) }
                 .map { AzurePiece(text: $0, voice: voice, rate: rate) }
         }
+    }
+
+    /// Most text per request: a whole paragraph for premium voices, which is what
+    /// the server caches. (Same as the web player's PREMIUM_PIECE_CHARS and AZURE_PIECE_CHARS.)
+    private nonisolated static func pieceLimit(_ voice: String) -> Int { isPremium(voice) ? 1000 : 250 }
+
+    /// Pieces to fetch ahead, up to where enough premium text is queued: it's
+    /// paid for even if it's never heard. (Same rule as the web player.)
+    nonisolated static func withinPremiumBudget(_ pieces: [AzurePiece]) -> [AzurePiece] {
+        var out: [AzurePiece] = []
+        var chars = 0
+        for piece in pieces where chars < 500 {
+            out.append(piece)
+            if isPremium(piece.voice) { chars += piece.text.count }
+        }
+        return out
     }
 
     /// Sentence-sized pieces of a paragraph, each at most `max` characters:
@@ -484,6 +518,76 @@ final class SpeechController: NSObject {
             buffers.append(buffer)
         }
         return buffers
+    }
+
+    /// The same speech at `speed` (keeping its pitch), as 44.1 kHz mono in
+    /// half-second buffers, so pieces from different voices play back to back.
+    nonisolated static func render(_ buffers: [AVAudioPCMBuffer], speed: Double) throws -> [AVAudioPCMBuffer] {
+        guard let source = buffers.first?.format,
+              let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1) else { return [] }
+        if source == format && speed == 1 { return buffers }
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        let stretch = AVAudioUnitTimePitch()
+        stretch.rate = Float(speed)
+        stretch.bypass = speed == 1
+        engine.attach(player)
+        engine.attach(stretch)
+        engine.connect(player, to: stretch, format: source)
+        engine.connect(stretch, to: engine.mainMixerNode, format: source)
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
+        try engine.start()
+        defer { player.stop(); engine.stop() }
+        buffers.forEach { player.scheduleBuffer($0, completionHandler: nil) }
+        player.play()
+
+        let seconds = Double(buffers.reduce(0) { $0 + Int($1.frameLength) }) / source.sampleRate / speed
+        // The stretcher runs slightly behind; leave room for the last word's tail.
+        var left = AVAudioFramePosition((seconds + (speed == 1 ? 0 : 0.1)) * format.sampleRate)
+        var out: [AVAudioPCMBuffer] = []
+        while left > 0 {
+            guard let chunk = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 22_050) else { break }
+            while left > 0, chunk.frameLength < chunk.frameCapacity {
+                let want = AVAudioFrameCount(min(left, 4096, AVAudioFramePosition(chunk.frameCapacity - chunk.frameLength)))
+                guard let part = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: want) else { throw RenderError() }
+                guard try engine.renderOffline(want, to: part) == .success, part.frameLength > 0,
+                      let from = part.floatChannelData, let to = chunk.floatChannelData else { throw RenderError() }
+                to[0].advanced(by: Int(chunk.frameLength)).update(from: from[0], count: Int(part.frameLength))
+                chunk.frameLength += part.frameLength
+                left -= AVAudioFramePosition(part.frameLength)
+            }
+            out.append(chunk)
+        }
+        matchLevel(of: out, to: buffers)
+        return out
+    }
+
+    /// Rendering comes out quieter; bring it back to the recording's loudness,
+    /// so a character doesn't drop below the narrator (without clipping).
+    private nonisolated static func matchLevel(of out: [AVAudioPCMBuffer], to source: [AVAudioPCMBuffer]) {
+        func level(_ buffers: [AVAudioPCMBuffer]) -> (rms: Float, peak: Float) {
+            var sum: Double = 0, count = 0, peak: Float = 0
+            for buffer in buffers {
+                guard let data = buffer.floatChannelData?[0] else { continue }
+                for sample in UnsafeBufferPointer(start: data, count: Int(buffer.frameLength)) {
+                    sum += Double(sample * sample)
+                    peak = max(peak, abs(sample))
+                }
+                count += Int(buffer.frameLength)
+            }
+            return (count > 0 ? Float((sum / Double(count)).squareRoot()) : 0, peak)
+        }
+        let now = level(out)
+        guard now.rms > 0, now.peak > 0 else { return }
+        let gain = min(level(source).rms / now.rms, 0.99 / now.peak)
+        for buffer in out {
+            guard let data = buffer.floatChannelData?[0] else { continue }
+            for n in 0..<Int(buffer.frameLength) { data[n] *= gain }
+        }
+    }
+
+    private struct RenderError: LocalizedError {
+        var errorDescription: String? { "Couldn't prepare the audio." }
     }
 
     private func receive(_ pcm: AVAudioPCMBuffer, generation gen: Int) {
@@ -759,10 +863,10 @@ extension SpeechController: AVSpeechSynthesizerDelegate {
     }
 }
 
-/// A piece of a paragraph to fetch and play in one Microsoft voice.
+/// A piece of a paragraph to fetch and play in one online voice.
 struct AzurePiece: Equatable {
     let text: String
-    /// Azure short name, e.g. "en-US-JaneNeural".
+    /// The server's name for it (see `serverVoice`): "en-US-JaneNeural", or "eleven:<id>".
     let voice: String
     /// Speed relative to the reader's.
     var rate: Double = 1

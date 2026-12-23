@@ -19,6 +19,7 @@ import { PhotoPickerDialogComponent, PhotoPickerResult } from './photo-picker-di
 import { UserSettingsService } from '@app/core/services/user-settings.service';
 import { EntityLocationPickerComponent } from './entity-location-picker';
 import { EntityVoiceDialogComponent } from './entity-voice-dialog';
+import { isElevenVoice } from '@app/core/read-aloud/read-aloud.model';
 import { ReadAloudService } from '@app/core/read-aloud/read-aloud.service';
 import { displayName } from '@app/shared/voice-gallery/voice-filter';
 import { VOICE_RATES, voiceRateOf } from '@shared/models/dialogue.model';
@@ -96,11 +97,14 @@ export class EntityEditComponent {
   /** Only saved places have a second tab; otherwise the tab bar is hidden. */
   hasLocationTab = computed(() => this.draft()?.type === 'PLACE' && !this.isNew());
 
-  /** Character voices are Microsoft voices, offered when the server has them. */
-  readonly voicesAvailable = computed(() => this.readAloud.azureCatalog().length > 0);
+  /** Character voices are online voices, offered when the server has them. */
+  readonly voicesAvailable = computed(() => this.readAloud.azureCatalog().length > 0 || this.readAloud.premiumEnabled());
   readonly voiceName = computed(() => {
     const id = this.draft()?.voiceId;
     if (!id) return this.isNarrator() ? "The reader's own voice" : 'Narration voice';
+    const premium = this.readAloud.premiumVoices().find(v => v.id === id);
+    if (premium) return `${premium.name} · Premium`;
+    if (isElevenVoice(id)) return 'Premium voice';
     const voice = this.readAloud.azureCatalog().find(v => v.id === id);
     return voice ? `${displayName(voice)} · ${voice.localeName}` : id.replace(/^azure:/, '');
   });

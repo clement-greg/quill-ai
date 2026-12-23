@@ -92,7 +92,7 @@ export interface Entity extends AuditedRecord {
     archived?: boolean;
     deleted?: boolean;
     isNarrator?: boolean;
-    /** Microsoft voice (player id, "azure:<short name>") read-aloud uses for this
+    /** Online voice (player id, "azure:<short name>" or premium "eleven:<id>") read-aloud uses for this
      *  character's dialogue — or, on the narrator, for all narration. */
     voiceId?: string;
     /** How fast read-aloud speaks this character's dialogue (or, on the

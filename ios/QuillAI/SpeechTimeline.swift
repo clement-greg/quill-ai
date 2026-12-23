@@ -18,7 +18,7 @@ struct SpeechSegment: Decodable, Equatable {
 /// A run of a paragraph read in one voice.
 struct VoicedPart: Decodable, Equatable {
     let text: String
-    /// A web voice id ("azure:<short name>"), or nil for the narration voice.
+    /// A web voice id ("azure:<short name>" or premium "eleven:<id>"), or nil for the narration voice.
     var voiceId: String? = nil
     /// Speed relative to the reader's; nil = 1 for a character's voice, the
     /// narration speed for the narration voice.

@@ -1,0 +1,72 @@
+.pv-select {
+  flex: 1 1 130px;
+  min-width: 0;
+  max-width: 200px;
+}
+
+.pv-clear {
+  margin-top: 8px;
+}
+
+.pv-heading {
+  margin: 20px 0 10px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.pv-count {
+  color: var(--mat-sys-on-surface-variant);
+  font-weight: 400;
+}
+
+.pv-choose {
+  height: 100%;
+  // One action (play) in the corner, not two.
+  padding-right: 64px;
+}
+
+.pv-library-card {
+  box-sizing: border-box;
+  cursor: default;
+}
+
+.pv-about {
+  grid-column: 1 / -1;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  font-size: 13px;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.pv-add {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.pv-library-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 28px 0 12px;
+
+  > div:first-child {
+    flex: 1 1 260px;
+  }
+
+  .pv-heading {
+    margin: 0;
+  }
+}
+
+.pv-note {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--mat-sys-on-surface-variant);
+}

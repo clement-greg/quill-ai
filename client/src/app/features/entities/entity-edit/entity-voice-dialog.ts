@@ -3,8 +3,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { Observable } from 'rxjs';
-import { AzureVoice } from '@app/core/read-aloud/azure-speech-client';
-import { VoiceGalleryComponent } from '@app/shared/voice-gallery/voice-gallery';
+import { VoiceBrowserComponent } from '@app/shared/voice-gallery/voice-browser';
 
 export interface EntityVoiceDialogData {
   name: string;
@@ -15,10 +14,10 @@ export interface EntityVoiceDialogData {
 /** The picked voice id, or null for the default; undefined when closed without picking. */
 export type EntityVoiceDialogResult = { voiceId: string | null } | undefined;
 
-/** Picks the Microsoft voice that reads a character's dialogue (or, for the narrator, the narration). */
+/** Picks the online voice (Microsoft or premium) that reads a character's dialogue (or, for the narrator, the narration). */
 @Component({
   selector: 'app-entity-voice-dialog',
-  imports: [MatButtonModule, MatDialogModule, MatIconModule, VoiceGalleryComponent],
+  imports: [MatButtonModule, MatDialogModule, MatIconModule, VoiceBrowserComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     .evd-header { display: flex; align-items: center; justify-content: space-between; padding-right: 8px; }
@@ -47,7 +46,7 @@ export type EntityVoiceDialogResult = { voiceId: string | null } | undefined;
         <mat-icon>{{ data.voiceId ? 'undo' : 'check_circle' }}</mat-icon>
         {{ data.isNarrator ? "Use the reader's voice" : 'Use the narration voice' }}
       </button>
-      <app-voice-gallery mode="pick" [selectedId]="data.voiceId" (picked)="pick($event)" />
+      <app-voice-browser mode="pick" [selectedId]="data.voiceId" (picked)="pick($event)" />
     </mat-dialog-content>
   `,
 })
@@ -68,7 +67,7 @@ export class EntityVoiceDialogComponent {
     }).afterClosed();
   }
 
-  pick(voice: AzureVoice): void {
+  pick(voice: { id: string }): void {
     this.choose(voice.id);
   }
 
