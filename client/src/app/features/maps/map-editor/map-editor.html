@@ -6,14 +6,10 @@
 
     <span class="toolbar-spacer"></span>
 
-    <label class="bg-control">
-      <span>Color</span>
+    <div class="bg-control" role="group" aria-label="Background">
+      <span>Background</span>
       <input type="color" [value]="bgColor()" (input)="onBgColor($any($event.target).value)"
-             aria-label="Background color" />
-    </label>
-
-    <div class="bg-control">
-      <span>Background image</span>
+             aria-label="Background color" matTooltip="Background color" />
       @if (bgImageUrl()) {
         <button mat-icon-button (click)="clearBgImage()" aria-label="Remove background image" matTooltip="Remove background image">
           <mat-icon>hide_image</mat-icon>
@@ -26,10 +22,10 @@
       <input #bgFileInput type="file" accept="image/*,.svg" hidden (change)="onBgImageFile($event)" />
     </div>
 
-    <label class="bg-control">
+    <label class="bg-control" matTooltip="Grid spacing. 0 hides the grid.">
       <span>Grid</span>
-      <input type="number" min="0" max="200" step="10" [value]="gridSize()"
-             (change)="onGridSize(+$any($event.target).value)" aria-label="Grid size in pixels" />
+      <input #gridInput type="number" min="0" max="500" step="10" [value]="gridSize()"
+             (change)="onGridSize(gridInput)" aria-label="Grid spacing (0 hides the grid)" />
     </label>
 
     <button mat-icon-button (click)="undo()" [disabled]="!canUndo() && !drawing()" aria-label="Undo" matTooltip="Undo (Ctrl/Cmd+Z)">
@@ -37,16 +33,6 @@
     </button>
     <button mat-icon-button (click)="redo()" [disabled]="!canRedo()" aria-label="Redo" matTooltip="Redo (Ctrl/Cmd+Shift+Z)">
       <mat-icon>redo</mat-icon>
-    </button>
-
-    <button mat-stroked-button (click)="resetView()">
-      <mat-icon>fit_screen</mat-icon> Fit
-    </button>
-
-    <button mat-flat-button (click)="save()"
-            [disabled]="saveStatus() === 'saving' || saveStatus() === 'idle' || saveStatus() === 'saved'"
-            matTooltip="Save (Ctrl/Cmd+S)">
-      <mat-icon>save</mat-icon> Save
     </button>
 
     <span class="save-status" aria-live="polite">
@@ -57,12 +43,38 @@
         @case ('error') { <span class="save-error">Save failed</span> }
       }
     </span>
+
+    <button mat-flat-button (click)="save()"
+            [disabled]="saveStatus() === 'saving' || saveStatus() === 'idle' || saveStatus() === 'saved'"
+            matTooltip="Save (Ctrl/Cmd+S)">
+      <mat-icon>save</mat-icon> Save
+    </button>
   </div>
 
   <div class="body">
     <!-- Palette -->
     <aside class="palette" aria-label="Map element palette"
           [style.width.px]="paletteWidth()" [style.flex-basis.px]="paletteWidth()">
+      <h3>Draw</h3>
+      <div class="tool-grid">
+        @for (preset of pathPresets; track preset.typeId) {
+          <button type="button" class="tool-btn" [class.tool-btn--active]="mode() === preset.typeId"
+                  (click)="selectTool(preset.typeId)" [attr.aria-pressed]="mode() === preset.typeId"
+                  [attr.aria-label]="'Draw ' + preset.name.toLowerCase()">
+            <mat-icon [style.color]="preset.stroke" aria-hidden="true">{{ preset.icon }}</mat-icon>
+            <span class="tool-name">{{ preset.name }}</span>
+          </button>
+        }
+        @for (preset of regionPresets; track preset.typeId) {
+          <button type="button" class="tool-btn" [class.tool-btn--active]="mode() === preset.typeId"
+                  (click)="selectTool(preset.typeId)" [attr.aria-pressed]="mode() === preset.typeId"
+                  [attr.aria-label]="'Draw ' + preset.name.toLowerCase()">
+            <mat-icon [style.color]="preset.fill" aria-hidden="true">{{ preset.icon }}</mat-icon>
+            <span class="tool-name">{{ preset.name }}</span>
+          </button>
+        }
+      </div>
+
       <div class="section-header">
         <h3>Stamps</h3>
         <button mat-icon-button class="section-edit" (click)="editingStamps.set(!editingStamps())"
@@ -72,8 +84,13 @@
         </button>
       </div>
       @if (assets().length === 0 && !editingStamps()) {
-        <p class="hint">Add images (mountains, towns, lakes…) to drag onto the map.</p>
+        <p class="hint">Add images (mountains, towns, lakes…) to place on the map. Use the pencil to get started.</p>
       } @else {
+        @if (!editingStamps()) {
+          <input class="stamp-search" type="search" placeholder="Search stamps…" aria-label="Search stamps"
+                 [value]="stampFilter()" (input)="stampFilter.set($any($event.target).value)" />
+          @if (noStampMatches()) { <p class="hint" role="status">No stamps match your search.</p> }
+        }
         <!-- Uncategorized bucket: fixed first, connected so stamps can move in/out -->
         @if (uncategorizedAssets().length || editingStamps()) {
           @if (editingStamps() && orderedCategories().length) {
@@ -86,8 +103,11 @@
             @for (asset of uncategorizedAssets(); track asset.id) {
               <figure class="stamp" cdkDrag [cdkDragData]="asset" [cdkDragDisabled]="!editingStamps()"
                       [attr.draggable]="editingStamps() ? null : true"
+                      [attr.role]="editingStamps() ? null : 'button'" [attr.tabindex]="editingStamps() ? null : 0"
+                      [attr.aria-label]="editingStamps() ? null : 'Add ' + asset.name + ' to the map'"
+                      (click)="addStampToView(asset)" (keydown.enter)="addStampToView(asset)"
                       (dragstart)="onAssetDragStart($event, asset)"
-                      [title]="editingStamps() ? '' : 'Drag ' + asset.name + ' onto the map'">
+                      [title]="editingStamps() ? '' : asset.name + ' — drag onto the map, or click to add'">
                 <div class="stamp-drag-placeholder" *cdkDragPlaceholder></div>
                 <img cdkDragHandle [src]="proxyUrl(asset.thumbnailUrl)" [alt]="asset.name" />
                 @if (editingStamps()) {
@@ -95,7 +115,7 @@
                          (click)="$event.stopPropagation()"
                          (change)="renameAsset(asset, $any($event.target).value)"
                          [attr.aria-label]="'Rename ' + asset.name" />
-                  <button class="stamp-delete" type="button" (click)="deleteAsset(asset.id)"
+                  <button class="stamp-delete" type="button" (click)="deleteAsset(asset)"
                           [attr.aria-label]="'Remove ' + asset.name + ' from palette'"
                           matTooltip="Remove stamp">
                     <mat-icon aria-hidden="true">close</mat-icon>
@@ -145,8 +165,11 @@
                   @for (asset of group.assets; track asset.id) {
                     <figure class="stamp" cdkDrag [cdkDragData]="asset" [cdkDragDisabled]="!editingStamps()"
                             [attr.draggable]="editingStamps() ? null : true"
+                            [attr.role]="editingStamps() ? null : 'button'" [attr.tabindex]="editingStamps() ? null : 0"
+                            [attr.aria-label]="editingStamps() ? null : 'Add ' + asset.name + ' to the map'"
+                            (click)="addStampToView(asset)" (keydown.enter)="addStampToView(asset)"
                             (dragstart)="onAssetDragStart($event, asset)"
-                            [title]="editingStamps() ? '' : 'Drag ' + asset.name + ' onto the map'">
+                            [title]="editingStamps() ? '' : asset.name + ' — drag onto the map, or click to add'">
                       <div class="stamp-drag-placeholder" *cdkDragPlaceholder></div>
                       <img cdkDragHandle [src]="proxyUrl(asset.thumbnailUrl)" [alt]="asset.name" />
                       @if (editingStamps()) {
@@ -154,7 +177,7 @@
                                (click)="$event.stopPropagation()"
                                (change)="renameAsset(asset, $any($event.target).value)"
                                [attr.aria-label]="'Rename ' + asset.name" />
-                        <button class="stamp-delete" type="button" (click)="deleteAsset(asset.id)"
+                        <button class="stamp-delete" type="button" (click)="deleteAsset(asset)"
                                 [attr.aria-label]="'Remove ' + asset.name + ' from palette'"
                                 matTooltip="Remove stamp">
                           <mat-icon aria-hidden="true">close</mat-icon>
@@ -203,54 +226,68 @@
         </button>
       </mat-menu>
       <input #fileInput type="file" accept="image/*,.svg" hidden (change)="onUploadFile($event)" />
-
-      <h3>Lines</h3>
-      <div class="tool-grid">
-        @for (preset of pathPresets; track preset.typeId) {
-          <button type="button" class="tool-btn" [class.tool-btn--active]="mode() === preset.typeId"
-                  (click)="selectTool(preset.typeId)" [attr.aria-pressed]="mode() === preset.typeId">
-            <mat-icon [style.color]="preset.stroke" aria-hidden="true">{{ preset.icon }}</mat-icon>
-            <span class="tool-name">{{ preset.name }}</span>
-          </button>
-        }
-      </div>
-
-      <h3>Regions</h3>
-      <div class="tool-grid">
-        @for (preset of regionPresets; track preset.typeId) {
-          <button type="button" class="tool-btn" [class.tool-btn--active]="mode() === preset.typeId"
-                  (click)="selectTool(preset.typeId)" [attr.aria-pressed]="mode() === preset.typeId">
-            <mat-icon [style.color]="preset.fill" aria-hidden="true">{{ preset.icon }}</mat-icon>
-            <span class="tool-name">{{ preset.name }}</span>
-          </button>
-        }
-      </div>
-
-      @if (drawing()) {
-        <div class="draw-hint">
-          <p>Click to add a corner point. Click and drag to pull out a curve. Double-click or Enter to finish.</p>
-          <div class="draw-actions">
-            <button mat-flat-button (click)="finishPath()">Finish</button>
-            <button mat-button (click)="cancelPath()">Cancel</button>
-          </div>
-        </div>
-      }
     </aside>
 
     <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize stamps panel"
-         (mousedown)="startResize($event, 'palette')"></div>
+         tabindex="0" aria-valuemin="56" aria-valuemax="520" [attr.aria-valuenow]="paletteWidth()"
+         (keydown)="resizeByKey($event, 'palette')" (mousedown)="startResize($event, 'palette')"></div>
 
     <!-- Canvas -->
-    <div #stageContainer class="stage" role="application"
-         aria-label="Map canvas. Drag stamps from the palette, or use the element list to edit by keyboard."
-         [class.stage--drawing]="drawing()"></div>
+    <div class="canvas">
+      <div #stageContainer class="stage" role="application" tabindex="0"
+           aria-label="Map canvas. Add stamps from the palette, or use the element list to edit by keyboard."
+           [class.stage--drawing]="drawing()"></div>
+
+      @if (loading()) {
+        <div class="canvas-state"><mat-spinner diameter="36" aria-label="Loading map" /></div>
+      } @else if (loadFailed()) {
+        <div class="canvas-state" role="alert">
+          <p>This map couldn't be loaded.</p>
+          <button mat-stroked-button (click)="back()">Back to maps</button>
+        </div>
+      } @else if (!elements().length && !drawing()) {
+        <p class="canvas-tip">Pick a drawing tool or add a stamp to start your map.</p>
+      }
+
+      @if (drawing()) {
+        <div class="draw-bar" role="status">
+          <span><strong>Drawing {{ drawingName() }}.</strong> Click to add points, drag to curve. Double-click or Enter to finish.</span>
+          <button mat-button (click)="cancelPath()">Cancel</button>
+          <button mat-flat-button (click)="finishPath()" [disabled]="!canFinish()">Finish</button>
+        </div>
+      }
+
+      <div class="zoom-bar" role="group" aria-label="Zoom">
+        <button mat-icon-button (click)="zoomBy(0.8)" aria-label="Zoom out" matTooltip="Zoom out (−)"><mat-icon>remove</mat-icon></button>
+        <button class="zoom-value" type="button" (click)="zoomActual()"
+                [attr.aria-label]="'Zoom ' + zoomPercent() + '%. Reset to 100%'" matTooltip="Zoom to 100%">{{ zoomPercent() }}%</button>
+        <button mat-icon-button (click)="zoomBy(1.25)" aria-label="Zoom in" matTooltip="Zoom in (+)"><mat-icon>add</mat-icon></button>
+        <button mat-icon-button (click)="resetView()" aria-label="Fit map to screen" matTooltip="Fit to screen (0)"><mat-icon>fit_screen</mat-icon></button>
+        <button mat-icon-button [matMenuTriggerFor]="helpMenu" aria-label="Keyboard shortcuts" matTooltip="Shortcuts"><mat-icon>help_outline</mat-icon></button>
+      </div>
+      <mat-menu #helpMenu="matMenu" yPosition="above">
+        <dl class="shortcuts" tabindex="-1">
+          <dt>Scroll or pinch</dt><dd>Zoom</dd>
+          <dt>Space + drag</dt><dd>Pan from anywhere</dd>
+          <dt>+ / − / 0</dt><dd>Zoom in, out, fit</dd>
+          <dt>Arrow keys</dt><dd>Nudge (Shift = more)</dd>
+          <dt>Ctrl/Cmd + D</dt><dd>Duplicate</dd>
+          <dt>Delete</dt><dd>Remove selection</dd>
+          <dt>Esc</dt><dd>Deselect or stop drawing</dd>
+          <dt>Ctrl/Cmd + Z</dt><dd>Undo (Shift = redo)</dd>
+          <dt>Ctrl/Cmd + S</dt><dd>Save</dd>
+        </dl>
+      </mat-menu>
+    </div>
 
     <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize elements panel"
-         (mousedown)="startResize($event, 'props')"></div>
+         tabindex="0" aria-valuemin="56" aria-valuemax="520" [attr.aria-valuenow]="propsWidth()"
+         (keydown)="resizeByKey($event, 'props')" (mousedown)="startResize($event, 'props')"></div>
 
     <!-- Properties -->
     <aside class="props" aria-label="Map element properties"
           [style.width.px]="propsWidth()" [style.flex-basis.px]="propsWidth()">
+      <div class="element-pane">
       <h3>Elements</h3>
       @if (elementsByZ().length === 0) {
         <p class="hint">No elements yet.</p>
@@ -259,25 +296,39 @@
         <ul class="element-list" cdkDropList [cdkDropListData]="elementsByZ()"
             (cdkDropListDropped)="reorderElements($event)">
           @for (el of elementsByZ(); track el.id) {
-            <li class="element-item" cdkDrag [cdkDragData]="el">
+            <li class="element-item" [id]="'map-element-' + el.id" cdkDrag [cdkDragData]="el">
               <div class="element-drag-placeholder" *cdkDragPlaceholder></div>
               <button class="element-drag-handle" cdkDragHandle type="button"
                       aria-label="Drag to reorder" matTooltip="Drag to reorder" tabindex="-1">
                 <mat-icon aria-hidden="true">drag_indicator</mat-icon>
               </button>
               <button class="element-row" [class.element-row--selected]="el.id === selectedId()"
-                      (click)="select(el.id)" [attr.aria-pressed]="el.id === selectedId()">
-                <mat-icon aria-hidden="true">{{ el.kind === 'image' ? 'image' : el.kind === 'region' ? 'pentagon' : 'timeline' }}</mat-icon>
+                      (click)="selectFromList(el)" [attr.aria-pressed]="el.id === selectedId()">
+                @if (el.kind === 'image') {
+                  <img class="element-thumb" [src]="proxyUrl(el.imageUrl)" alt="" loading="lazy" />
+                } @else {
+                  <mat-icon aria-hidden="true" [style.color]="el.stroke">{{ el.kind === 'region' ? 'pentagon' : 'timeline' }}</mat-icon>
+                }
                 <span class="element-name">{{ el.label || (el.kind === 'image' ? 'Stamp' : el.kind === 'region' ? 'Region' : 'Line') }}</span>
+              </button>
+              <button class="element-lock" type="button" [class.element-lock--on]="el.locked" (click)="toggleLocked(el.id)"
+                      [attr.aria-pressed]="!!el.locked" [attr.aria-label]="'Lock ' + (el.label || el.kind)"
+                      [matTooltip]="el.locked ? 'Unlock' : 'Lock in place'">
+                <mat-icon aria-hidden="true">{{ el.locked ? 'lock' : 'lock_open' }}</mat-icon>
               </button>
             </li>
           }
         </ul>
       }
 
+      </div>
+
       @if (selectedElement(); as sel) {
         <div class="prop-editor">
           <h3>Selected</h3>
+          @if (sel.locked) {
+            <p class="hint">Locked: it can't be moved or reshaped, and clicks on the map pass through it.</p>
+          }
           <mat-form-field appearance="outline" class="full">
             <mat-label>Place name</mat-label>
             <input matInput [value]="sel.label ?? ''" (input)="setLabel(sel.id, $any($event.target).value)" />
@@ -289,7 +340,7 @@
           </mat-slide-toggle>
 
           @if (sel.kind === 'image') {
-            <mat-form-field appearance="outline" class="full entity-link-field">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full entity-link-field">
               <mat-label>Linked place</mat-label>
               <mat-select [value]="sel.entityId ?? null"
                           (selectionChange)="linkEntity(sel.id, $event.value)"
@@ -309,9 +360,29 @@
                 <mat-hint>No Place entities in this series yet.</mat-hint>
               }
             </mat-form-field>
+            @if (sel.entityId) {
+              <a mat-button [href]="'/entities/' + sel.entityId" target="_blank" rel="noopener">
+                <mat-icon>open_in_new</mat-icon> Open place
+              </a>
+            }
           }
 
-          @if (sel.kind !== 'image') {
+          @if (sel.kind === 'path') {
+            <div class="region-controls">
+              <label class="region-control">
+                <span>Color</span>
+                <input type="color" [value]="sel.stroke" aria-label="Line color"
+                       (input)="setPathStyle(sel.id, { stroke: $any($event.target).value })" />
+              </label>
+              <label class="region-control">
+                <span>Thickness</span>
+                <input type="range" min="1" max="30" step="1" [value]="sel.strokeWidth" aria-label="Line thickness"
+                       (input)="setPathStyle(sel.id, { strokeWidth: +$any($event.target).value })" />
+              </label>
+            </div>
+          }
+
+          @if (sel.kind !== 'image' && !sel.locked) {
             <p class="edit-hint">Drag a point to reshape. Click a faint dot to add a point. Select a point to drag its curve handles, or press Delete (or double-click it) to remove it.</p>
             <button mat-stroked-button type="button" [disabled]="!vertexPicked()" (click)="toggleVertexSmooth()"
               matTooltip="Alt-click a point to do the same">
@@ -349,12 +420,17 @@
             <button mat-icon-button (click)="sendBackward(sel.id)" aria-label="Send backward" matTooltip="Send backward">
               <mat-icon>flip_to_back</mat-icon>
             </button>
-            <button mat-icon-button color="warn" (click)="deleteSelected()" aria-label="Delete element" matTooltip="Delete">
+            <button mat-icon-button (click)="duplicateSelected()" aria-label="Duplicate element" matTooltip="Duplicate (Ctrl/Cmd+D)">
+              <mat-icon>content_copy</mat-icon>
+            </button>
+            <button mat-icon-button (click)="toggleLocked(sel.id)" [attr.aria-pressed]="!!sel.locked"
+                    aria-label="Lock element" [matTooltip]="sel.locked ? 'Unlock' : 'Lock in place'">
+              <mat-icon>{{ sel.locked ? 'lock' : 'lock_open' }}</mat-icon>
+            </button>
+            <button mat-icon-button color="warn" [disabled]="sel.locked" (click)="deleteSelected()" aria-label="Delete element" matTooltip="Delete">
               <mat-icon>delete</mat-icon>
             </button>
           </div>
-
-          <p class="hint">Arrow keys nudge the selection (Shift = larger steps). Delete removes it.</p>
         </div>
       }
     </aside>

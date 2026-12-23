@@ -26,6 +26,8 @@ interface BaseElement {
   typeId: string;
   label?: string;
   labelVisible?: boolean;
+  /** Locked elements can't be moved or edited on the canvas, and clicks pass through them. */
+  locked?: boolean;
   /** Draw order; higher renders on top. */
   z: number;
 }
