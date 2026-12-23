@@ -11,6 +11,7 @@ import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { CdkDragDrop, DragDropModule, moveItemInArray } from '@angular/cdk/drag-drop';
 import { BookNote } from '@shared/models/book-note.model';
 import { Entity, EntityReference } from '@shared/models/entity.model';
+import { resolveEntityNames, syncEntityReferences } from '@shared/models/entity-names';
 import { EntityService } from '@app/features/entities/entity.service';
 import { disableSpellcheckOnEntityReferences } from '@app/shared/entity-references';
 import { v4 as uuidv4 } from 'uuid';
@@ -80,7 +81,7 @@ export class BookNotesComponent implements OnInit, OnDestroy {
             if (currentNotes.length > 0) {
               const synced = currentNotes.map(note => ({
                 ...note,
-                content: this.syncEntityReferences(note.content, e),
+                content: syncEntityReferences(note.content, e),
               }));
               if (synced.some((n, i) => n.content !== currentNotes[i].content)) {
                 this.notes.set(synced);
@@ -112,7 +113,7 @@ export class BookNotesComponent implements OnInit, OnDestroy {
         const sorted = [...data].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
         const entities = this.entities();
         const synced = entities.length > 0
-          ? sorted.map(note => ({ ...note, content: this.syncEntityReferences(note.content, entities) }))
+          ? sorted.map(note => ({ ...note, content: syncEntityReferences(note.content, entities) }))
           : sorted;
         this.notes.set(synced);
         this.loading.set(false);
@@ -547,7 +548,7 @@ export class BookNotesComponent implements OnInit, OnDestroy {
 
   private getReferenceType(entity: Entity, text: string): EntityReference {
     if (text === entity.name) return 'full-name';
-    const refs = this.resolvedRefs(entity);
+    const refs = resolveEntityNames(entity);
     if (refs.title) {
       if (text === `${refs.title} ${entity.name}`) return 'title-full-name';
       if (refs.lastName && text === `${refs.title} ${refs.lastName}`) return 'title-last-name';
@@ -558,36 +559,8 @@ export class BookNotesComponent implements OnInit, OnDestroy {
     return 'other';
   }
 
-  private getTextForReferenceType(entity: Entity, refType: EntityReference): string {
-    const refs = this.resolvedRefs(entity);
-    switch (refType) {
-      case 'first-name': return refs.firstName || entity.name;
-      case 'last-name': return refs.lastName || entity.name;
-      case 'nickname': return refs.nickname || entity.name;
-      case 'title-full-name': return refs.title ? `${refs.title} ${entity.name}` : entity.name;
-      case 'title-last-name': return refs.title && refs.lastName ? `${refs.title} ${refs.lastName}` : entity.name;
-      case 'other': return '';
-      default: return entity.name;
-    }
-  }
-
-  private syncEntityReferences(html: string, entities: Entity[]): string {
-    if (!html) return html;
-    const div = document.createElement('div');
-    div.innerHTML = html;
-    div.querySelectorAll<HTMLElement>('span[data-id][data-reference-type]').forEach(span => {
-      const entity = entities.find(e => e.id === span.getAttribute('data-id'));
-      if (!entity) return;
-      const refType = span.getAttribute('data-reference-type') as EntityReference;
-      if (refType === 'other') return;
-      const expected = this.getTextForReferenceType(entity, refType);
-      if (span.textContent !== expected) span.textContent = expected;
-    });
-    return div.innerHTML;
-  }
-
   private getPreferredText(entity: Entity): string {
-    const refs = this.resolvedRefs(entity);
+    const refs = resolveEntityNames(entity);
     switch (entity.preferredReference) {
       case 'first-name': return refs.firstName || entity.name;
       case 'last-name': return refs.lastName || entity.name;
@@ -598,19 +571,8 @@ export class BookNotesComponent implements OnInit, OnDestroy {
     }
   }
 
-  private resolvedRefs(entity: Entity): { title?: string; firstName?: string; lastName?: string; nickname?: string } {
-    if (entity.type !== 'PERSON') return { nickname: entity.nickname };
-    const parts = entity.name.trim().split(/\s+/);
-    return {
-      title: entity.title,
-      firstName: entity.firstName || (parts.length >= 2 ? parts[0] : undefined),
-      lastName: entity.lastName || (parts.length >= 2 ? parts[parts.length - 1] : undefined),
-      nickname: entity.nickname,
-    };
-  }
-
   private allRefsFor(entity: Entity): string[] {
-    const refs = this.resolvedRefs(entity);
+    const refs = resolveEntityNames(entity);
     const titleFullName = refs.title ? `${refs.title} ${entity.name}` : undefined;
     const titleLastName = refs.title && refs.lastName ? `${refs.title} ${refs.lastName}` : undefined;
     return [entity.name, refs.firstName, refs.lastName, refs.nickname, titleFullName, titleLastName].filter((v): v is string => !!v);

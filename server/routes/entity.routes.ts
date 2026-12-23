@@ -12,6 +12,7 @@ import { TimelineEvent } from '../../shared/models/timeline-event.model';
 import { withOwnerFilter, readOwnedItem } from '../middleware/owner-guard';
 import { searchChapterChunks } from '../services/chapter-chunks';
 import { deleteTimelineEventChunksForEntity } from '../services/timeline-event-chunks';
+import { refreshRenamedChapters, updateEntityReferences } from '../services/entity-rename';
 
 const aiClient = new AzureOpenAI({
   endpoint: config.foundry.endpoint,
@@ -364,6 +365,16 @@ router.put('/:id', async (req: Request, res: Response) => {
       updates.isNarrator = true;
     }
     const { resource } = await container.item(id, id).replace<Entity>(updates);
+    if (resource) {
+      // Carry a rename into the text before answering, so chapters loaded
+      // right after the save already have it.
+      try {
+        const chapters = await updateEntityReferences(existing, resource);
+        void refreshRenamedChapters(chapters);
+      } catch (err) {
+        console.error(`Failed to update references to entity ${id}:`, err);
+      }
+    }
     res.json(resource);
   } catch (err) {
     console.error('Error updating entity:', err);

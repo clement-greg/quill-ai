@@ -12,6 +12,7 @@ import { MatTabsModule } from '@angular/material/tabs';
 import { MatDialog } from '@angular/material/dialog';
 import { TextFieldModule } from '@angular/cdk/text-field';
 import { Entity, EntityReference } from '@shared/models/entity.model';
+import { renamedNameParts } from '@shared/models/entity-names';
 import { EntityService } from '../entity.service';
 import { ImageGenDialogComponent, ImageGenResult } from './image-gen-dialog';
 import { PhotoPickerDialogComponent, PhotoPickerResult } from './photo-picker-dialog';
@@ -81,6 +82,8 @@ export class EntityEditComponent {
   });
 
   draft = signal<Entity | null>(null);
+  /** The full name the draft's first and last name were last matched to. */
+  private splitName = '';
   aliasInput = signal('');
   thumbnailPreview = signal<string | null>(null);
   uploading = signal(false);
@@ -113,6 +116,7 @@ export class EntityEditComponent {
       } else if (e.type !== 'PERSON' && !e.preferredReference) {
         draft.preferredReference = 'full-name';
       }
+      this.splitName = e.name;
       this.draft.set(draft);
       this.thumbnailPreview.set(this.proxyUrl(e.thumbnailUrl));
     });
@@ -224,17 +228,14 @@ export class EntityEditComponent {
     });
   }
 
+  /** Keeps First and Last Name in step with an edited Name. */
   onNameBlur(): void {
     const d = this.draft();
-    if (!d || d.type !== 'PERSON') return;
-    if (d.firstName?.trim() || d.lastName?.trim()) return;
-    const parts = d.name.trim().split(/\s+/);
-    if (parts.length >= 2) {
-      const lastName = parts[parts.length - 1];
-      const firstName = parts.slice(0, parts.length - 1).join(' ');
-      this.draft.set({ ...d, firstName, lastName });
-    } else if (parts.length === 1 && parts[0]) {
-      this.draft.set({ ...d, firstName: parts[0], lastName: '' });
+    if (!d || d.type !== 'PERSON' || d.isNarrator || !d.name.trim()) return;
+    const parts = renamedNameParts(this.splitName, d);
+    this.splitName = d.name;
+    if (parts.firstName !== (d.firstName ?? '') || parts.lastName !== (d.lastName ?? '')) {
+      this.draft.set({ ...d, ...parts });
     }
   }
 
@@ -290,6 +291,7 @@ export class EntityEditComponent {
   }
 
   onSave(): void {
+    this.onNameBlur(); // Saving straight from the Name field may not blur it first.
     const d = this.draft();
     if (!d || !d.name.trim()) return;
     this.save.emit(d);
