@@ -14,28 +14,80 @@ final class VoiceTextTests: XCTestCase {
         XCTAssertNil(WakePhrase.command(in: ""))
     }
 
-    func testTranscriptSurvivesTheRecognizerStartingOver() {
+    func testCallingQuillWithoutAsking() {
+        XCTAssertEqual(WakePhrase.count(in: "Hey Quill hey, Quill quill"), 2)
+        XCTAssertTrue(WakePhrase.isOnlyCalling("Quill, Quill"))
+        XCTAssertTrue(WakePhrase.isOnlyCalling("Hey"))
+        XCTAssertFalse(WakePhrase.isOnlyCalling("okay"))
+        XCTAssertFalse(WakePhrase.isOnlyCalling("Quill pens"))
+        XCTAssertFalse(WakePhrase.isOnlyCalling(""))
+    }
+
+    func testTranscriptJoinsPhrasesAcrossPauses() {
         var t = TranscriptAccumulator()
         t.update("add a")
-        t.update("add a note")
         t.update("Add a note that the flood")
-        XCTAssertEqual(t.text, "Add a note that the flood")
+        t.update("Add a note that the flood", endedPhraseAt: 0.4)
+        // The recognizer starts again with only the new words…
         t.update("comes")
         t.update("comes too early")
         XCTAssertEqual(t.text, "Add a note that the flood comes too early")
+        t.update("comes too early", endedPhraseAt: 5)
+        // …and can report the end of a phrase twice.
+        t.update("comes too early", endedPhraseAt: 5)
         t.update("")
         XCTAssertEqual(t.text, "Add a note that the flood comes too early")
+    }
+
+    /// As recorded on an iPhone 12 Pro.
+    func testEveryHeyQuillIsCounted() {
+        var t = TranscriptAccumulator()
+        t.update("Hey")
+        t.update("Quill")
+        XCTAssertEqual(WakePhrase.count(in: t.text), 1, "Heard before it settles on Hey Quill")
+        t.update("Hey Quill", endedPhraseAt: 1.68)
+        XCTAssertEqual(WakePhrase.count(in: t.text), 1)
+        t.update("Hey")
+        t.update("Hey Quill")
+        XCTAssertEqual(WakePhrase.count(in: t.text), 2)
+        t.update("Hey Quill", endedPhraseAt: 5.52)
+        t.update("Hey Quill", endedPhraseAt: 5.52)
+        XCTAssertEqual(WakePhrase.count(in: t.text), 2)
+        t.update("Hey Quill", endedPhraseAt: 9.1)
+        XCTAssertEqual(WakePhrase.count(in: t.text), 3)
+    }
+
+    func testSoundalikesOfHeyQuill() {
+        var t = TranscriptAccumulator()
+        t.update("Play")
+        t.update("DayQuil")
+        XCTAssertEqual(WakePhrase.count(in: t.text), 1)
+        t.update("NyQuil", endedPhraseAt: 1)
+        XCTAssertEqual(WakePhrase.count(in: t.text), 1)
+        t.update("Aqui, who is Elara?")
+        XCTAssertEqual(WakePhrase.command(in: t.text), "who is Elara")
+        t.clear()
+        t.update("Quill")
+        XCTAssertEqual(WakePhrase.count(in: t.text), 0, "Could be the start of anything")
+        t.update("Quill", endedPhraseAt: 1)
+        XCTAssertEqual(WakePhrase.count(in: t.text), 1)
+        t.clear()
+        t.update("Add a note that she takes NyQuil at night", endedPhraseAt: 1)
+        XCTAssertNil(WakePhrase.command(in: t.text))
+        t.update("Quill pens are cheap", endedPhraseAt: 5)
+        XCTAssertNil(WakePhrase.command(in: t.text))
     }
 
     func testCorrectionsReplaceRatherThanRepeat() {
         var t = TranscriptAccumulator()
         t.update("who is a Laura")
         t.update("who is Elara")
-        XCTAssertEqual(t.text, "who is Elara")
+        t.update("Who is Elara?", endedPhraseAt: 0)
+        XCTAssertEqual(t.text, "Who is Elara?")
         t.clear()
-        t.update("ad a note")
-        t.update("add a note please")
-        XCTAssertEqual(t.text, "add a note please")
+        t.update("Hey Quill Quill task this week")
+        t.update("Hey Quill task this week")
+        XCTAssertEqual(t.text, "Hey Quill task this week")
     }
 
     func testCommands() {
@@ -70,7 +122,8 @@ private final class FakeListener: VoiceListening {
         running = true
     }
     func stop() { running = false }
-    func reset(paused: Bool) { self.paused = paused }
+    var resets = 0
+    func reset(paused: Bool) { self.paused = paused; resets += 1 }
 }
 
 @MainActor
@@ -85,7 +138,8 @@ private final class FakeSpeaker: VoiceSpeaking {
         if hold { await withCheckedContinuation { waiting = $0 } }
     }
     func stop() { waiting?.resume(); waiting = nil }
-    func chime(_ chime: Chime) {}
+    var chimes = 0
+    func chime(_ chime: Chime) { if chime == .listening { chimes += 1 } }
 }
 
 @MainActor
@@ -113,7 +167,7 @@ final class VoiceConversationTests: XCTestCase {
     private func make(pause: Duration = .milliseconds(60), patience: Duration = .milliseconds(400)) -> VoiceController {
         VoiceController(
             listener: listener, speaker: speaker, reading: reading, defaults: defaults,
-            timing: .init(pause: pause, patience: patience, retry: .milliseconds(20)),
+            timing: .init(pause: pause, patience: patience, followUpPatience: patience, retry: .milliseconds(20)),
             ask: { [unowned self] question, history, player in
                 self.asked.append((question, history, player))
                 if let failure = self.failure { throw failure }
@@ -177,6 +231,53 @@ final class VoiceConversationTests: XCTestCase {
         XCTAssertEqual(voice.phase, .listening)
         await wait("second question") { self.asked.count == 2 }
         XCTAssertEqual(asked[1].question, "what about the fire")
+    }
+
+    func testWakePhraseIsAnsweredWhileWaitingForAFollowUp() async {
+        let voice = make()
+        voice.setKeepListening(true)
+        await wait("standby") { voice.phase == .standby }
+        listener.onTranscript?("Hey Quill who is Elara")
+        await wait("follow-up") { self.speaker.said.count == 1 && voice.phase == .listening }
+        let chimes = speaker.chimes
+        listener.onTranscript?("Hey")
+        listener.onTranscript?("Hey Quill")
+        XCTAssertEqual(speaker.chimes, chimes + 1)
+        // Second thoughts about the same words aren't another call.
+        listener.onTranscript?("Quill")
+        listener.onTranscript?("Hey Quill")
+        XCTAssertEqual(speaker.chimes, chimes + 1)
+        listener.onTranscript?("Hey Quill how old is she")
+        await wait("second question") { self.asked.count == 2 }
+        XCTAssertEqual(asked[1].question, "how old is she")
+        XCTAssertEqual(asked[1].history.count, 2)
+    }
+
+    func testWakePhraseSaidAsTheFollowUpWindowCloses() async {
+        let voice = make()
+        voice.setKeepListening(true)
+        await wait("standby") { voice.phase == .standby }
+        listener.onTranscript?("Hey Quill")
+        XCTAssertEqual(voice.phase, .listening)
+        let resets = listener.resets
+        await wait("standby again") { voice.phase == .standby }
+        XCTAssertEqual(listener.resets, resets, "What's being said now isn't cut off")
+        // The one already answered doesn't count again; a new one does.
+        listener.onTranscript?("Hey Quill Hey")
+        XCTAssertEqual(voice.phase, .standby)
+        listener.onTranscript?("Hey Quill Hey Quill")
+        XCTAssertEqual(voice.phase, .listening)
+    }
+
+    func testJustCallingQuillIsNotSentAsAQuestion() async {
+        let voice = make()
+        voice.open(voiceId: nil)
+        await wait("listening") { voice.phase == .listening }
+        let chimes = speaker.chimes
+        listener.onTranscript?("Quill")
+        await wait("answered with a chime") { self.speaker.chimes == chimes + 1 }
+        XCTAssertEqual(voice.phase, .listening)
+        XCTAssertTrue(asked.isEmpty)
     }
 
     func testStopListeningTurnsEverythingOff() async {

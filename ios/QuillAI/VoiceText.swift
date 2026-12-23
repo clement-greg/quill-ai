@@ -8,36 +8,84 @@ enum WakePhrase {
 
     /// What was said after the last "Hey Quill": empty if nothing yet, nil if it wasn't said.
     static func command(in transcript: String) -> String? {
+        guard let end = ends(in: transcript).last else { return nil }
+        return transcript[end...].trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters.subtracting(CharacterSet(charactersIn: "\"“‘('"))))
+    }
+
+    /// How many times "Hey Quill" was said.
+    static func count(in transcript: String) -> Int { ends(in: transcript).count }
+
+    /// Nothing but calling Quill: "Hey", "Quill", "Quill, Quill".
+    static func isOnlyCalling(_ said: String) -> Bool {
+        let words = said.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        return !words.isEmpty && words.allSatisfy { $0 == "hey" || names.contains($0) }
+    }
+
+    /// What the recognizer writes when it takes "Hey Quill" for one word (as
+    /// recorded on an iPhone 12 Pro). Real words, so only believed at the start
+    /// of a phrase: "she takes NyQuil at night" is left alone.
+    private static let soundalikes: Set<String> = ["dayquil", "nyquil", "aqui", "heyquill", "heyquil"]
+
+    /// A phrase as the author meant it: "DayQuil, who is Elara?" → "Hey Quill, who is Elara?".
+    /// `ended`: the phrase is over, so a "Quill" on its own was calling Quill too.
+    static func corrected(_ phrase: String, ended: Bool) -> String {
+        var first: Range<String.Index>?
+        phrase.enumerateSubstrings(in: phrase.startIndex..., options: .byWords) { _, range, _, stop in
+            first = range
+            stop = true
+        }
+        guard let first else { return phrase }
+        if soundalikes.contains(phrase[first].lowercased()) { return "Hey Quill" + phrase[first.upperBound...] }
+        if ended, isOnlyCalling(phrase), startsWithName(phrase) { return "Hey Quill" }
+        return phrase
+    }
+
+    static func isGreeting(_ said: String) -> Bool { greetings.contains(said.lowercased()) }
+
+    static func startsWithName(_ said: String) -> Bool {
+        let first = said.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).first { !$0.isEmpty }
+        return first.map(names.contains) ?? false
+    }
+
+    /// Where each "Hey Quill" ends.
+    private static func ends(in transcript: String) -> [String.Index] {
         var words: [(text: String, range: Range<String.Index>)] = []
         transcript.enumerateSubstrings(in: transcript.startIndex..., options: .byWords) { word, range, _, _ in
             if let word { words.append((word.lowercased(), range)) }
         }
-        var end: String.Index?
+        var ends: [String.Index] = []
         for (i, word) in words.enumerated() {
-            if i > 0, names.contains(word.text), greetings.contains(words[i - 1].text) { end = word.range.upperBound }
+            if i > 0, names.contains(word.text), greetings.contains(words[i - 1].text) { ends.append(word.range.upperBound) }
         }
-        guard let end else { return nil }
-        return transcript[end...].trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters.subtracting(CharacterSet(charactersIn: "\"“‘('"))))
+        return ends
     }
 }
 
-/// Joins the recognizer's running guesses into one transcript. After a pause
-/// the on-device recognizer can start over with only the new words, which
-/// would otherwise lose the start of a dictated note.
+/// Joins the recognizer's running guesses into one transcript. It takes speech
+/// a phrase at a time: guesses about a phrase replace each other, and after a
+/// pause it marks the phrase as ended and starts again with only the new words.
 struct TranscriptAccumulator {
     private var committed = ""
     private var current = ""
+    /// The phrase last marked as ended, which can be reported twice.
+    private var lastEnded: (text: String, start: TimeInterval)?
 
     var text: String {
         [committed, current].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
-    mutating func update(_ partial: String) {
-        let partial = partial.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// `endedPhraseAt` is when the phrase started, once the recognizer says it's over.
+    mutating func update(_ guess: String, endedPhraseAt start: TimeInterval? = nil) {
+        let guess = WakePhrase.corrected(guess.trimmingCharacters(in: .whitespacesAndNewlines), ended: start != nil)
         // Recognizers send a last empty result when they stop: nothing new.
-        guard !partial.isEmpty else { return }
-        if Self.startsOver(from: current, to: partial) { commit() }
-        current = partial
+        guard !guess.isEmpty else { return }
+        if let start, let lastEnded, lastEnded == (guess, start) { return }
+        // It can hear "Hey" and then change its mind to just "Quill": that was "Hey Quill".
+        current = start == nil && WakePhrase.isGreeting(current) && WakePhrase.startsWithName(guess) ? "\(current) \(guess)" : guess
+        if let start {
+            lastEnded = (guess, start)
+            commit()
+        }
     }
 
     /// Keeps what's been heard; the next guess is about new speech.
@@ -46,21 +94,14 @@ struct TranscriptAccumulator {
         current = ""
     }
 
+    /// Forgets everything, for a new recognizer too.
     mutating func clear() {
-        committed = ""
-        current = ""
+        self = TranscriptAccumulator()
     }
 
-    private static func words(_ s: String) -> [String] {
-        s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
-    }
-
-    /// A guess that is shorter and begins differently is new speech, not a
-    /// correction (corrections keep the beginning).
-    private static func startsOver(from old: String, to new: String) -> Bool {
-        let old = words(old), new = words(new)
-        guard old.count >= 2, new.count < old.count else { return false }
-        return old.first != new.first && !(new.count > 1 && old.dropFirst().starts(with: new.dropFirst()))
+    /// A new recognizer counts time from its own start.
+    mutating func newRecognizer() {
+        lastEnded = nil
     }
 }
 
