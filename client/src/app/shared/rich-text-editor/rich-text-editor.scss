@@ -85,19 +85,6 @@
   100% { background: color-mix(in srgb, #ffeb3b 40%, transparent); }
 }
 
-/* ── Search / find-in-page highlights ───────────────── */
-:host ::ng-deep mark[data-search-match] {
-  background: color-mix(in srgb, #ffd600 45%, transparent);
-  color: inherit;
-  border-radius: 2px;
-  padding: 0 1px;
-}
-
-:host ::ng-deep mark[data-search-match].search-match-active {
-  background: color-mix(in srgb, #ff6d00 55%, transparent);
-  outline: 2px solid color-mix(in srgb, #ff6d00 80%, transparent);
-}
-
 /* ── Entity-linking highlight + prompt ───────────────── */
 :host ::ng-deep mark[data-entity-link-match] {
   background: color-mix(in srgb, var(--mat-sys-primary, #1976d2) 22%, transparent);

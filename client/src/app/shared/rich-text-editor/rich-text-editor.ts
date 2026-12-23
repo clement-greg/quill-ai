@@ -26,6 +26,7 @@ import { disableSpellcheckOnEntityReferences } from '@app/shared/entity-referenc
 import { AI_BLOCK_SELECTOR, clearAiMarkOnEmptyBlocks } from './ai-authorship';
 import { entityReferenceBeforeCaret, placeCaret, restoreCursor, saveCursor, textCaretAfter, textCaretBefore } from './cursor-anchor';
 import { cleanEditorHtml } from './editor-html-clean';
+import { FindHighlights, FindState, scrollMatchToCenter } from './find-highlights';
 import { DialogueSpeakersComponent } from './dialogue-speakers';
 
 /** Minimal shape the editor needs to decorate/act on a Quill Editor suggestion.
@@ -408,6 +409,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
 
   ngOnDestroy(): void {
     this.passageHighlightCleanup?.();
+    this.find?.clear();
     if (this.emitTimer) clearTimeout(this.emitTimer);
     if (this.grammarTimer) clearTimeout(this.grammarTimer);
     if (this.longPressTimer) clearTimeout(this.longPressTimer);
@@ -1146,72 +1148,33 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
 
   // ── Search (find-in-page) ────────────────────────────────────────────────
 
-  private searchMarks: HTMLElement[] = [];
-  private searchActive = false;
+  private find: FindHighlights | null = null;
 
-  /** Highlight all case-insensitive matches of query; returns match count. */
-  highlightSearchMatches(query: string): number {
-    const editor = this.editorRef?.nativeElement;
-    if (!editor) return 0;
+  /** The open search's matches and the author's place in them; null when none. */
+  get searchState(): FindState | null { return this.find?.state ?? null; }
+
+  /** Highlight all case-insensitive matches of query; returns match count. The
+   *  matches follow later edits, and `onRefresh` runs each time they do. */
+  highlightSearchMatches(query: string, onRefresh?: () => void): number {
     this.clearSearchHighlights();
-    if (!query.trim()) return 0;
-
-    const lowerQuery = query.toLowerCase();
-    const queryLen = query.length;
-    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-    const textNodes: Text[] = [];
-    let node: Node | null;
-    while ((node = walker.nextNode())) textNodes.push(node as Text);
-
-    const marks: HTMLElement[] = [];
-    for (const textNode of textNodes) {
-      const text = textNode.textContent ?? '';
-      const lower = text.toLowerCase();
-      let idx = lower.indexOf(lowerQuery);
-      if (idx === -1) continue;
-      const frag = document.createDocumentFragment();
-      let lastIdx = 0;
-      while (idx !== -1) {
-        if (idx > lastIdx) frag.appendChild(document.createTextNode(text.slice(lastIdx, idx)));
-        const mark = document.createElement('mark');
-        mark.setAttribute('data-search-match', '');
-        mark.textContent = text.slice(idx, idx + queryLen);
-        frag.appendChild(mark);
-        marks.push(mark);
-        lastIdx = idx + queryLen;
-        idx = lower.indexOf(lowerQuery, lastIdx);
-      }
-      if (lastIdx < text.length) frag.appendChild(document.createTextNode(text.slice(lastIdx)));
-      textNode.parentNode!.replaceChild(frag, textNode);
-    }
-
-    this.searchMarks = marks;
-    this.searchActive = marks.length > 0;
+    const editor = this.editorRef?.nativeElement;
+    if (!editor || !query.trim()) return 0;
+    this.find = new FindHighlights(editor, () => { this.scheduleMinimap(); onRefresh?.(); });
+    const count = this.find.search(query);
     this.scheduleMinimap();
-    return marks.length;
+    return count;
   }
 
-  /** Remove all search highlights and restore clean DOM state. */
   clearSearchHighlights(): void {
-    const editor = this.editorRef?.nativeElement;
-    if (!editor) return;
-    editor.querySelectorAll('mark[data-search-match]').forEach(mark => {
-      const parent = mark.parentNode!;
-      while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
-      parent.removeChild(mark);
-    });
-    editor.normalize();
-    this.editorContent = editor.innerHTML;
-    this.searchMarks = [];
-    this.searchActive = false;
+    if (!this.find) return;
+    this.find.clear();
+    this.find = null;
     this.scheduleMinimap();
   }
 
   /** Activate the nth match (0-based) and scroll it into view. */
   scrollToSearchMatch(index: number): void {
-    this.searchMarks.forEach((m, i) => m.classList.toggle('search-match-active', i === index));
-    const active = this.searchMarks[index];
-    if (active) active.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (this.find?.activate(index)) scrollMatchToCenter(() => this.find?.active ?? null);
     this.scheduleMinimap();
   }
 
@@ -1562,14 +1525,6 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
 
   onContentInput(event: Event): void {
     const el = event.target as HTMLDivElement;
-    if (this.searchActive) {
-      el.querySelectorAll('mark[data-search-match]').forEach(m => {
-        const p = m.parentNode!; while (m.firstChild) p.insertBefore(m.firstChild, m); p.removeChild(m);
-      });
-      el.normalize();
-      this.searchMarks = [];
-      this.searchActive = false;
-    }
     this.editorContent = el.innerHTML;
     this.wordCount.set(this.countWords(el.textContent ?? ''));
 
@@ -2004,7 +1959,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     if (event.key === 'ArrowDown') { event.preventDefault(); this.autocompleteIndex.set((this.autocompleteIndex() + 1) % items.length); this.scrollAutocompleteIntoView(); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); this.autocompleteIndex.set((this.autocompleteIndex() - 1 + items.length) % items.length); this.scrollAutocompleteIntoView(); }
     else if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); const item = items[this.autocompleteIndex()]; this.selectAutocomplete(item.entity, item.text); }
-    else if (event.key === 'Escape') { this.autocompleteItems.set([]); this.currentWordRange = null; }
+    else if (event.key === 'Escape') { event.preventDefault(); this.autocompleteItems.set([]); this.currentWordRange = null; }
   }
 
   /** Scrolls the currently-highlighted autocomplete item into view if the
@@ -3799,7 +3754,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     const issueMaxW = W - 8;
     const toMiniY = (r: DOMRect): number => (r.top - editorRect.top + editor.scrollTop) * scale;
     const barH = (r: DOMRect): number => Math.max(1.5, Math.min(r.height * scale * 0.5, 3.5));
-    const visibleRects = (el: Element): DOMRect[] =>
+    const visibleRects = (el: Element | Range): DOMRect[] =>
       Array.from(el.getClientRects()).filter(r => r.width >= 1 && r.height >= 1);
 
     // Mentions of the highlighted entity: a tinted band across each line, a tick
@@ -3853,12 +3808,13 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     }
 
     // Search matches: ticks on the right edge, the active match larger and brighter.
-    for (const match of Array.from(editor.querySelectorAll<HTMLElement>('mark[data-search-match]'))) {
+    const activeMatch = this.find?.active;
+    for (const match of this.find?.matches ?? []) {
       const r = visibleRects(match)[0];
       if (!r) continue;
       const miniY = toMiniY(r);
       if (miniY < 0 || miniY > H) continue;
-      const active = match.classList.contains('search-match-active');
+      const active = match === activeMatch;
       ctx.fillStyle = active ? MINIMAP_SEARCH_ACTIVE_COLOR : MINIMAP_SEARCH_COLOR;
       ctx.fillRect(W - (active ? 8 : 6), miniY - (active ? 1 : 0), active ? 8 : 6, active ? 4 : 2.5);
     }
