@@ -22,11 +22,12 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import Konva from 'konva';
 import { v4 as uuidv4 } from 'uuid';
-import { catchError, map, Observable, of, switchMap } from 'rxjs';
+import { catchError, filter, map, Observable, of, switchMap } from 'rxjs';
 import {
   dedupeTrailing,
   dragHandle,
@@ -43,9 +44,23 @@ import {
   setCorner,
   setSmooth,
   toBezierPoints,
+  minPoints,
   translatePoints,
   Vec,
 } from './map-points';
+import {
+  clampZoom,
+  duplicateElement,
+  elementCenter,
+  fitSize,
+  freeSpot,
+  insertElement,
+  moveElement,
+  normalizeGridSize,
+  stampNameFromPrompt,
+  wheelZoomFactor,
+  zoomAround,
+} from './map-edit-ops';
 import { SeriesMap, MapElement, ImageElement, PathElement, RegionElement } from '@shared/models/map.model';
 import { MapAsset } from '@shared/models/map-asset.model';
 import { Entity } from '@shared/models/entity.model';
@@ -53,6 +68,7 @@ import { MapService } from '../map.service';
 import { MapAssetService } from '../map-asset.service';
 import { MapElementRegistry } from '../map-element.registry';
 import { EntityService } from '@app/features/entities/entity.service';
+import { ConfirmDialogComponent, ConfirmDialogData } from '@app/shared/confirm-dialog/confirm-dialog';
 import { SeriesContextService } from '@app/core/services/series-context.service';
 import { HeaderService } from '@app/core/services/header.service';
 import {
@@ -62,6 +78,14 @@ import {
 } from '@app/features/entities/entity-edit/image-gen-dialog';
 
 type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
+
+/** Everything one undo step restores. */
+interface HistoryState {
+  elements: MapElement[];
+  bgColor: string;
+  bgImageUrl: string | null;
+  gridSize: number;
+}
 
 /** Presentation order for the stamp palette, persisted per series in localStorage. */
 interface PaletteLayout {
@@ -102,11 +126,25 @@ export class MapEditorComponent implements OnDestroy {
   private seriesContext = inject(SeriesContextService);
   private headerService = inject(HeaderService);
   private dialog = inject(MatDialog);
+  private snackBar = inject(MatSnackBar);
 
   readonly stageContainer = viewChild<ElementRef<HTMLDivElement>>('stageContainer');
 
   // ----- UI state (read by the template) -----
   readonly loading = signal(true);
+  readonly loadFailed = signal(false);
+  /** Current canvas zoom (1 = 100%). */
+  readonly zoom = signal(1);
+  readonly zoomPercent = computed(() => Math.round(this.zoom() * 100));
+  /** Anchors placed so far in the shape being drawn. */
+  readonly draftCount = signal(0);
+  readonly canFinish = computed(() => this.draftCount() >= minPoints(!!this.registry.regionPreset(this.mode())));
+  readonly drawingName = computed(() =>
+    (this.registry.pathPreset(this.mode()) ?? this.registry.regionPreset(this.mode()))?.name.toLowerCase() ?? '',
+  );
+  /** Search text for the stamp palette (ignored while editing stamps). */
+  readonly stampFilter = signal('');
+  private readonly stampQuery = computed(() => (this.editingStamps() ? '' : this.stampFilter().trim().toLowerCase()));
   readonly title = signal('');
   readonly assets = signal<MapAsset[]>([]);
   readonly elements = signal<MapElement[]>([]);
@@ -154,8 +192,16 @@ export class MapEditorComponent implements OnDestroy {
     return [...list].sort((a, b) => at(a.id) - at(b.id) || a.name.localeCompare(b.name));
   }
 
+  /** Stamps matching the palette search by name or category. */
+  private readonly visibleAssets = computed(() => {
+    const q = this.stampQuery();
+    if (!q) return this.assets();
+    return this.assets().filter(a => a.name.toLowerCase().includes(q) || a.category?.toLowerCase().includes(q));
+  });
+  readonly noStampMatches = computed(() => !!this.stampQuery() && this.visibleAssets().length === 0);
+
   readonly uncategorizedAssets = computed(() =>
-    this.orderAssets(this.UNCAT_LIST, this.assets().filter(a => !a.category)),
+    this.orderAssets(this.UNCAT_LIST, this.visibleAssets().filter(a => !a.category)),
   );
 
   /** Named category groups in display order, each with its ordered assets and drop-list id. */
@@ -163,8 +209,8 @@ export class MapEditorComponent implements OnDestroy {
     this.orderedCategories().map(name => ({
       name,
       listId: this.listId(name),
-      assets: this.orderAssets(this.listId(name), this.assets().filter(a => a.category === name)),
-    })),
+      assets: this.orderAssets(this.listId(name), this.visibleAssets().filter(a => a.category === name)),
+    })).filter(g => !this.stampQuery() || g.assets.length > 0),
   );
 
   /** All item drop-list ids, so each list can accept stamps dragged from any other. */
@@ -225,6 +271,17 @@ export class MapEditorComponent implements OnDestroy {
     document.body.classList.add('resizing-col');
   }
 
+  /** Arrow-key resizing for the focused panel divider. */
+  resizeByKey(e: KeyboardEvent, panel: 'palette' | 'props'): void {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    e.stopPropagation(); // don't also nudge the selected element
+    const width = panel === 'palette' ? this.paletteWidth : this.propsWidth;
+    const grows = (e.key === 'ArrowRight') === (panel === 'palette');
+    width.update(w => Math.max(56, Math.min(520, w + (grows ? 16 : -16))));
+    localStorage.setItem(panel === 'palette' ? 'map-palette-width' : 'map-props-width', String(width()));
+  }
+
   // Elements listed top-of-stack first for the accessible element list.
   readonly elementsByZ = computed(() =>
     [...this.elements()].sort((a, b) => b.z - a.z),
@@ -250,7 +307,11 @@ export class MapEditorComponent implements OnDestroy {
   private stage?: Konva.Stage;
   private bgLayer?: Konva.Layer;
   private elementLayer?: Konva.Layer;
+  /** Labels sit above every element so stamps never cover a name. */
+  private labelLayer?: Konva.Layer;
   private overlayLayer?: Konva.Layer;
+  /** Space is held: dragging pans the map, whatever is under the pointer. */
+  private panning = false;
   private transformer?: Konva.Transformer;
   /** elementId -> { node, label } so we can move labels with their elements. */
   private nodes = new Map<string, { node: Konva.Node; label?: Konva.Text }>();
@@ -268,6 +329,8 @@ export class MapEditorComponent implements OnDestroy {
   private penDrag: { index: number; start: Vec } | null = null;
   private draftGuides?: Konva.Group;
 
+  /** The whole map is in view and hasn't been panned or zoomed since; resizing keeps it fitted. */
+  private fitted = false;
   private stageReady = false;
   private destroyed = false;
   private lastThumbnailMs = 0;
@@ -281,10 +344,10 @@ export class MapEditorComponent implements OnDestroy {
           this.map = map;
           this.title.set(map.title);
           this.elements.set(map.elements ?? []);
-          this.historyBase = JSON.stringify(this.elements());
           this.bgColor.set(map.background.color);
           this.gridSize.set(map.background.gridSize ?? 0);
           this.bgImageUrl.set(map.background.imageUrl ?? null);
+          this.historyBase = this.historySnapshot();
           this.loading.set(false);
           this.seriesContext.set(map.seriesId);
           this.headerService.set([
@@ -298,7 +361,7 @@ export class MapEditorComponent implements OnDestroy {
         },
         error: () => {
           this.loading.set(false);
-          this.saveStatus.set('error');
+          this.loadFailed.set(true);
         },
       });
     }
@@ -306,6 +369,8 @@ export class MapEditorComponent implements OnDestroy {
     afterNextRender(() => {
       this.zone.runOutsideAngular(() => this.buildStage());
       document.addEventListener('keydown', this.onKeyDown);
+      document.addEventListener('keyup', this.onKeyUp);
+      window.addEventListener('blur', this.onWindowBlur);
       window.addEventListener('beforeunload', this.onBeforeUnload);
     });
   }
@@ -313,6 +378,9 @@ export class MapEditorComponent implements OnDestroy {
   ngOnDestroy(): void {
     this.destroyed = true;
     document.removeEventListener('keydown', this.onKeyDown);
+    document.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
+    this.resizeObserver?.disconnect();
     window.removeEventListener('beforeunload', this.onBeforeUnload);
     this.stage?.destroy();
     this.headerService.clearAll();
@@ -332,8 +400,9 @@ export class MapEditorComponent implements OnDestroy {
     });
     this.bgLayer = new Konva.Layer();
     this.elementLayer = new Konva.Layer();
+    this.labelLayer = new Konva.Layer({ listening: false });
     this.overlayLayer = new Konva.Layer();
-    this.stage.add(this.bgLayer, this.elementLayer, this.overlayLayer);
+    this.stage.add(this.bgLayer, this.elementLayer, this.labelLayer, this.overlayLayer);
 
     this.transformer = new Konva.Transformer({
       rotateEnabled: true,
@@ -355,10 +424,12 @@ export class MapEditorComponent implements OnDestroy {
     });
     // Pen tool (draw mode): press to place an anchor, drag before releasing to pull out its curve handles.
     this.stage.on('mousedown touchstart', () => {
-      if (this.mode() !== 'select') this.beginPenPoint();
+      // Take focus from inputs and buttons so keyboard shortcuts reach the map.
+      this.focusCanvas();
+      if (this.mode() !== 'select' && !this.panning) this.beginPenPoint();
     });
     this.stage.on('mousemove touchmove', () => {
-      if (this.mode() === 'select') return;
+      if (this.mode() === 'select' || this.panning) return;
       if (this.penDrag) {
         this.dragPenHandle();
       } else {
@@ -370,7 +441,12 @@ export class MapEditorComponent implements OnDestroy {
       this.penDrag = null;
     });
     this.stage.on('dblclick dbltap', () => {
-      if (this.mode() !== 'select') this.finishPath();
+      if (this.mode() === 'select' || this.panning) return;
+      // Konva calls any two quick clicks a double-click, even far apart; those are just two points.
+      if (this.trimmedDraft().length < this.draftPoints.length) this.finishPath();
+    });
+    this.stage.on('dragstart', e => {
+      if (e.target === this.stage) this.fitted = false;
     });
     this.stage.on('wheel', e => this.onWheel(e));
 
@@ -383,6 +459,7 @@ export class MapEditorComponent implements OnDestroy {
       if (!this.stage) return;
       this.stage.width(el.clientWidth);
       this.stage.height(el.clientHeight);
+      if (this.fitted) this.fitView();
     });
     this.resizeObserver.observe(el);
 
@@ -390,6 +467,15 @@ export class MapEditorComponent implements OnDestroy {
     this.tryRender();
   }
   private resizeObserver?: ResizeObserver;
+
+  /** Focuses the canvas after a pointer action, without the keyboard focus ring. */
+  private focusCanvas(): void {
+    const el = this.stageContainer()?.nativeElement;
+    if (!el || document.activeElement === el) return;
+    el.classList.add('stage--pointer-focus');
+    el.addEventListener('blur', () => el.classList.remove('stage--pointer-focus'), { once: true });
+    el.focus({ preventScroll: true });
+  }
 
   /** Renders once both the map data and the Konva stage are ready. */
   private tryRender(): void {
@@ -401,9 +487,13 @@ export class MapEditorComponent implements OnDestroy {
 
   // ===================== Rendering =====================
 
+  /** Bumped per background render so a slow image load can't land on a newer one. */
+  private bgRender = 0;
+
   private renderBackground(): void {
     if (!this.bgLayer || !this.map) return;
     this.bgLayer.destroyChildren();
+    const render = ++this.bgRender;
     const { width, height } = this.map;
 
     // Base fill (always drawn so the canvas has a colour even while the image loads).
@@ -412,7 +502,7 @@ export class MapEditorComponent implements OnDestroy {
     const imageUrl = this.bgImageUrl();
     if (imageUrl) {
       void this.loadImage(this.proxyUrl(imageUrl)).then(img => {
-        if (!this.bgLayer || !this.map) return;
+        if (!this.bgLayer || !this.map || render !== this.bgRender || this.destroyed) return;
         const bgImage = new Konva.Image({
           image: img,
           x: 0, y: 0,
@@ -423,7 +513,7 @@ export class MapEditorComponent implements OnDestroy {
         this.bgLayer.add(bgImage);
         bgImage.zIndex(1);
         this.bgLayer.batchDraw();
-      });
+      }).catch(() => { /* the colour fill stays visible */ });
     }
 
     const grid = this.gridSize();
@@ -447,6 +537,7 @@ export class MapEditorComponent implements OnDestroy {
     if (!this.elementLayer) return;
     this.transformer?.nodes([]);
     this.elementLayer.destroyChildren();
+    this.labelLayer?.destroyChildren();
     this.nodes.clear();
 
     const ordered = [...this.elements()].sort((a, b) => a.z - b.z);
@@ -455,7 +546,15 @@ export class MapEditorComponent implements OnDestroy {
       else if (element.kind === 'region') this.addRegionNode(element);
       else this.addPathNode(element);
     }
+    for (const element of ordered) {
+      const node = this.nodes.get(element.id)?.node;
+      if (!node) continue;
+      // Locked elements let clicks and drags through to whatever is beneath.
+      node.listening(!element.locked);
+      this.setHandleCursor(node, 'pointer');
+    }
     this.elementLayer.batchDraw();
+    this.labelLayer?.batchDraw();
     this.reattachTransformer();
   }
 
@@ -475,7 +574,7 @@ export class MapEditorComponent implements OnDestroy {
     void this.loadImage(this.proxyUrl(element.imageUrl)).then(img => {
       node.image(img);
       node.getLayer()?.batchDraw();
-    });
+    }).catch(() => { /* the label still marks the spot */ });
 
     node.on('click tap', () => this.zone.run(() => this.select(element.id)));
     node.on('dragmove', () => this.positionLabel(element.id));
@@ -498,9 +597,15 @@ export class MapEditorComponent implements OnDestroy {
 
     this.elementLayer!.add(node);
     const label = this.makeLabel(element);
-    if (label) this.elementLayer!.add(label);
+    if (label) this.labelLayer!.add(label);
     this.nodes.set(element.id, { node, label });
     this.positionLabel(element.id);
+  }
+
+  /** A shape's points as they are now; the element a node was drawn from goes stale once it's dragged. */
+  private currentPoints(element: PathElement | RegionElement): MapPoint[] {
+    const current = this.elements().find(e => e.id === element.id);
+    return current && current.kind !== 'image' ? current.points : element.points;
   }
 
   /** Konva line geometry for a path/region: sampled beziers once handles exist, else the tension spline. */
@@ -538,7 +643,7 @@ export class MapEditorComponent implements OnDestroy {
       const dx = line.x();
       const dy = line.y();
       line.position({ x: 0, y: 0 });
-      const moved = translatePoints(element.points, dx, dy);
+      const moved = translatePoints(this.currentPoints(element), dx, dy);
       line.points(this.lineGeometry(moved, false, element.tension).points);
       this.updateElementModel(element.id, { points: moved });
       this.positionLabel(element.id);
@@ -547,7 +652,7 @@ export class MapEditorComponent implements OnDestroy {
 
     this.elementLayer!.add(line);
     const label = this.makeLabel(element);
-    if (label) this.elementLayer!.add(label);
+    if (label) this.labelLayer!.add(label);
     this.nodes.set(element.id, { node: line, label });
     this.positionLabel(element.id);
   }
@@ -582,7 +687,7 @@ export class MapEditorComponent implements OnDestroy {
       const dx = line.x();
       const dy = line.y();
       line.position({ x: 0, y: 0 });
-      const moved = translatePoints(element.points, dx, dy);
+      const moved = translatePoints(this.currentPoints(element), dx, dy);
       line.points(this.lineGeometry(moved, true, element.tension).points);
       this.updateElementModel(element.id, { points: moved });
       this.positionLabel(element.id);
@@ -591,7 +696,7 @@ export class MapEditorComponent implements OnDestroy {
 
     this.elementLayer!.add(line);
     const label = this.makeLabel(element);
-    if (label) this.elementLayer!.add(label);
+    if (label) this.labelLayer!.add(label);
     this.nodes.set(element.id, { node: line, label });
     this.positionLabel(element.id);
   }
@@ -716,7 +821,7 @@ export class MapEditorComponent implements OnDestroy {
       const dx = shape.x();
       const dy = shape.y();
       shape.position({ x: 0, y: 0 });
-      const moved = translatePoints(element.points, dx, dy);
+      const moved = translatePoints(this.currentPoints(element), dx, dy);
       this.updateElementModel(element.id, { points: moved });
       this.positionLabel(element.id);
       // Re-render so the offset polygons reflect the new coords.
@@ -725,14 +830,14 @@ export class MapEditorComponent implements OnDestroy {
 
     this.elementLayer!.add(shape);
     const label = this.makeLabel(element);
-    if (label) this.elementLayer!.add(label);
+    if (label) this.labelLayer!.add(label);
     this.nodes.set(element.id, { node: shape, label });
     this.positionLabel(element.id);
   }
 
   private makeLabel(element: MapElement): Konva.Text | undefined {
     if (!element.label || element.labelVisible === false) return undefined;
-    return new Konva.Text({
+    const text = new Konva.Text({
       text: element.label,
       fontSize: 16,
       fontStyle: '600',
@@ -740,8 +845,12 @@ export class MapEditorComponent implements OnDestroy {
       stroke: '#ffffff',
       strokeWidth: 3,
       fillAfterStrokeEnabled: true,
+      align: 'center',
       listening: false,
     });
+    // Long names wrap instead of running across their neighbours.
+    if (text.width() > 200) text.width(200);
+    return text;
   }
 
   private positionLabel(id: string): void {
@@ -750,7 +859,10 @@ export class MapEditorComponent implements OnDestroy {
     const { node, label } = entry;
     label.offsetX(label.width() / 2);
     if (node instanceof Konva.Image) {
-      label.position({ x: node.x(), y: node.y() + node.height() / 2 + 6 });
+      const below = node.y() + node.height() / 2 + 6;
+      // At the bottom edge the name would be cut off, so it goes above the stamp.
+      const overflows = !!this.map && node.y() <= this.map.height && below + label.height() > this.map.height;
+      label.position({ x: node.x(), y: overflows ? node.y() - node.height() / 2 - 6 - label.height() : below });
     } else if (node instanceof Konva.Line && node.getAttr('isRegion')) {
       // Centre the label on the polygon's centroid.
       const pts = node.points();
@@ -765,7 +877,11 @@ export class MapEditorComponent implements OnDestroy {
       label.position({ x: node.x() + cx / n, y: node.y() + cy / n });
     } else if (node instanceof Konva.Line) {
       const pts = node.points();
-      label.position({ x: node.x() + (pts[0] ?? 0), y: node.y() + (pts[1] ?? 0) - 22 });
+      const vecs: Vec[] = [];
+      for (let i = 0; i < pts.length; i += 2) vecs.push({ x: pts[i], y: pts[i + 1] });
+      const middle = pointAtHalfLength(vecs);
+      label.offsetY(label.height());
+      label.position({ x: node.x() + middle.x, y: node.y() + middle.y - node.strokeWidth() / 2 - 6 });
     } else {
       const anchor = node.getAttr('labelAnchor') as Vec | undefined;
       if (anchor) {
@@ -781,6 +897,8 @@ export class MapEditorComponent implements OnDestroy {
     const entry = id ? this.nodes.get(id) : undefined;
     // Only image elements get resize/rotate handles.
     if (entry && entry.node instanceof Konva.Image) {
+      const locked = !!this.selectedElement()?.locked;
+      this.transformer?.setAttrs({ resizeEnabled: !locked, rotateEnabled: !locked, listening: !locked });
       this.transformer?.nodes([entry.node]);
     } else {
       this.transformer?.nodes([]);
@@ -794,7 +912,7 @@ export class MapEditorComponent implements OnDestroy {
   /** The selected path/region node and its points, or null when nothing is editable. */
   private editableTarget(): { id: string; node: Konva.Node; points: MapPoint[]; closed: boolean } | null {
     const el = this.selectedElement();
-    if (!el || el.kind === 'image' || this.mode() !== 'select') return null;
+    if (!el || el.kind === 'image' || el.locked || this.mode() !== 'select') return null;
     const entry = this.nodes.get(el.id);
     if (!entry) return null;
     return { id: el.id, node: entry.node, points: el.points, closed: el.kind === 'region' };
@@ -956,7 +1074,7 @@ export class MapEditorComponent implements OnDestroy {
   /** Switches the picked vertex between a sharp corner and a smooth curve. */
   toggleVertexSmooth(index = this.selectedVertex()): void {
     const el = this.selectedElement();
-    if (!el || el.kind === 'image' || index < 0 || index >= el.points.length) return;
+    if (!el || el.kind === 'image' || el.locked || index < 0 || index >= el.points.length) return;
     const closed = el.kind === 'region';
     // A tension-smoothed outline becomes explicit handles first so it keeps its look.
     const base = toBezierPoints(el.points, closed, el.tension ?? 0);
@@ -966,8 +1084,12 @@ export class MapEditorComponent implements OnDestroy {
   }
 
   private setHandleCursor(handle: Konva.Node, cursor: string): void {
-    handle.on('mouseenter', () => this.stage && (this.stage.container().style.cursor = cursor));
-    handle.on('mouseleave', () => this.stage && (this.stage.container().style.cursor = ''));
+    handle.on('mouseenter', () => {
+      if (this.stage && !this.panning) this.stage.container().style.cursor = cursor;
+    });
+    handle.on('mouseleave', () => {
+      if (this.stage && !this.panning) this.stage.container().style.cursor = '';
+    });
   }
 
   /** Live-updates a line/region while a vertex or handle is dragged (rivers refresh on drop). */
@@ -1003,7 +1125,53 @@ export class MapEditorComponent implements OnDestroy {
   select(id: string | null): void {
     if (id !== this.selectedId()) this.selectedVertex.set(-1);
     this.selectedId.set(id);
-    this.zone.runOutsideAngular(() => this.reattachTransformer());
+    this.zone.runOutsideAngular(() => {
+      this.reattachTransformer();
+      // Once the panel has laid out, bring the row into view in the elements list.
+      if (id) setTimeout(() => document.getElementById('map-element-' + id)?.scrollIntoView({ block: 'nearest' }));
+    });
+  }
+
+  /** Selects from the elements list, panning the canvas when the element is off screen. */
+  selectFromList(el: MapElement): void {
+    this.select(el.id);
+    if (!this.stage) return;
+    const scale = this.stage.scaleX();
+    const c = elementCenter(el);
+    const x = c.x * scale + this.stage.x();
+    const y = c.y * scale + this.stage.y();
+    if (x >= 0 && y >= 0 && x <= this.stage.width() && y <= this.stage.height()) return;
+    this.fitted = false;
+    this.stage.position({ x: this.stage.width() / 2 - c.x * scale, y: this.stage.height() / 2 - c.y * scale });
+    this.stage.batchDraw();
+  }
+
+  toggleLocked(id: string): void {
+    this.selectedVertex.set(-1);
+    this.elements.update(els => els.map(e => (e.id === id ? { ...e, locked: !e.locked } : e)));
+    this.markDirty();
+    this.zone.runOutsideAngular(() => this.renderElements());
+  }
+
+  /** Sets a line's colour and/or thickness. */
+  setPathStyle(id: string, patch: { stroke?: string; strokeWidth?: number }): void {
+    this.updateElementModel(id, patch);
+    this.zone.runOutsideAngular(() => this.renderElements());
+  }
+
+  duplicateSelected(): void {
+    const el = this.selectedElement();
+    if (el) this.addElement(duplicateElement(el, uuidv4()));
+  }
+
+  /** Puts a new element on the map at its natural depth and selects it. */
+  private addElement(element: MapElement): void {
+    this.zone.run(() => {
+      this.elements.update(els => insertElement(els, element));
+      this.markDirty();
+      this.select(element.id);
+    });
+    this.zone.runOutsideAngular(() => this.renderElements());
   }
 
   /** Geometry write-back: updates the model + autosave without a full redraw. */
@@ -1094,9 +1262,9 @@ export class MapEditorComponent implements OnDestroy {
   }
 
   deleteSelected(): void {
-    const id = this.selectedId();
-    if (!id) return;
-    this.delete(id);
+    const el = this.selectedElement();
+    if (!el || el.locked) return;
+    this.delete(el.id);
   }
 
   delete(id: string): void {
@@ -1109,24 +1277,10 @@ export class MapEditorComponent implements OnDestroy {
   /** Nudge the selected element with the arrow keys (accessible movement). */
   nudgeSelected(dx: number, dy: number): void {
     const el = this.selectedElement();
-    if (!el) return;
-    if (el.kind === 'image') {
-      this.elements.update(els => els.map(e => (e.id === el.id ? { ...e, x: (e as ImageElement).x + dx, y: (e as ImageElement).y + dy } : e)));
-    } else {
-      this.elements.update(els =>
-        els.map(e =>
-          e.id === el.id
-            ? { ...e, points: translatePoints((e as PathElement).points, dx, dy) }
-            : e,
-        ),
-      );
-    }
+    if (!el || el.locked) return;
+    this.elements.update(els => els.map(e => (e.id === el.id ? moveElement(e, dx, dy) : e)));
     this.markDirty();
     this.zone.runOutsideAngular(() => this.renderElements());
-  }
-
-  private nextZ(): number {
-    return this.elements().reduce((max, e) => Math.max(max, e.z), -1) + 1;
   }
 
   // ===================== Path drawing =====================
@@ -1141,17 +1295,25 @@ export class MapEditorComponent implements OnDestroy {
     this.drawing.set(true);
     this.draftPoints = [];
     this.draftPreview = null;
+    this.syncDraftCount();
     this.zone.runOutsideAngular(() => {
       this.stage?.draggable(false);
       // Existing elements must not swallow clicks while drawing over them.
       this.elementLayer?.listening(false);
+      // Enter / Escape / Space should reach the map, not the tool button.
+      this.focusCanvas();
     });
+  }
+
+  private syncDraftCount(): void {
+    this.zone.run(() => this.draftCount.set(this.draftPoints.length));
   }
 
   private beginPenPoint(): void {
     const pos = this.pointerPos();
     if (!pos) return;
     this.draftPoints.push({ x: pos.x, y: pos.y });
+    this.syncDraftCount();
     this.penDrag = { index: this.draftPoints.length - 1, start: pos };
     this.draftPreview = null;
     this.renderDraft();
@@ -1170,12 +1332,16 @@ export class MapEditorComponent implements OnDestroy {
     anchor.hIn = { x: -v.x, y: -v.y };
   }
 
+  /** The draft without the extra anchor a double-click leaves on the same spot. */
+  private trimmedDraft(): MapPoint[] {
+    return dedupeTrailing(this.draftPoints, 4 / (this.stage?.scaleX() || 1));
+  }
+
   finishPath(): void {
     const pathPreset = this.registry.pathPreset(this.mode());
     const regionPreset = this.registry.regionPreset(this.mode());
     let element: MapElement | null = null;
-    // A double-click places two anchors on the same spot; keep only the first.
-    const drawn = dedupeTrailing(this.draftPoints, 4 / (this.stage?.scaleX() || 1));
+    const drawn = this.trimmedDraft();
     if (pathPreset && drawn.length >= 2) {
       const path = this.registry.createPathElement(uuidv4(), pathPreset);
       path.points = drawn;
@@ -1185,16 +1351,15 @@ export class MapEditorComponent implements OnDestroy {
       region.points = drawn;
       element = region;
     }
-    if (element) {
-      const created = element;
-      created.z = this.nextZ();
-      this.zone.run(() => {
-        this.elements.update(els => [...els, created]);
-        this.markDirty();
-      });
+    if (!element) {
+      // Too few points: keep drawing rather than throwing the draft away.
+      this.draftPoints = drawn;
+      this.syncDraftCount();
+      this.zone.runOutsideAngular(() => this.renderDraft());
+      return;
     }
-    this.cancelPath();
-    this.zone.runOutsideAngular(() => this.renderElements());
+    this.zone.run(() => this.cancelPath());
+    this.addElement(element);
   }
 
   cancelPath(): void {
@@ -1202,6 +1367,7 @@ export class MapEditorComponent implements OnDestroy {
     this.drawing.set(false);
     this.draftPoints = [];
     this.draftPreview = null;
+    this.syncDraftCount();
     this.penDrag = null;
     this.draftLine?.destroy();
     this.draftLine = undefined;
@@ -1296,12 +1462,15 @@ export class MapEditorComponent implements OnDestroy {
   }
 
   linkEntity(elementId: string, entityId: string | null): void {
-    this.elements.update(els => els.map(el =>
-      el.id === elementId && el.kind === 'image'
-        ? { ...el, entityId: entityId ?? undefined }
-        : el
-    ));
+    const place = this.placeEntities().find(p => p.id === entityId);
+    this.elements.update(els => els.map(el => {
+      if (el.id !== elementId || el.kind !== 'image') return el;
+      // A stamp still carrying its default name takes the place's name.
+      const unnamed = !el.label || el.label === this.assets().find(a => a.id === el.typeId)?.name;
+      return { ...el, entityId: entityId ?? undefined, ...(place && unnamed ? { label: place.name } : {}) };
+    }));
     this.markDirty();
+    this.zone.runOutsideAngular(() => this.renderElements());
   }
 
   onAssetDragStart(ev: DragEvent, asset: MapAsset): void {
@@ -1316,19 +1485,55 @@ export class MapEditorComponent implements OnDestroy {
     this.stage.setPointersPositions(ev);
     const pos = this.stage.getRelativePointerPosition();
     if (!pos) return;
-    const element = this.registry.createImageElement(uuidv4(), asset.id, asset.imageUrl, pos.x, pos.y, asset.name);
-    element.z = this.nextZ();
-    this.zone.run(() => {
-      this.elements.update(els => [...els, element]);
-      this.markDirty();
-      this.select(element.id);
-    });
-    this.zone.runOutsideAngular(() => this.renderElements());
+    void this.placeStamp(asset, pos);
   }
 
-  deleteAsset(id: string): void {
-    this.assetService.delete(id).subscribe({
-      next: () => this.assets.update(list => list.filter(a => a.id !== id)),
+  /** Adds a stamp in the middle of the visible canvas (click or keyboard instead of dragging). */
+  addStampToView(asset: MapAsset): void {
+    if (!this.stage || !this.map || this.editingStamps()) return;
+    if (this.mode() !== 'select') this.cancelPath();
+    const scale = this.stage.scaleX();
+    const center = {
+      x: Math.max(0, Math.min(this.map.width, (this.stage.width() / 2 - this.stage.x()) / scale)),
+      y: Math.max(0, Math.min(this.map.height, (this.stage.height() / 2 - this.stage.y()) / scale)),
+    };
+    void this.placeStamp(asset, freeSpot(this.elements(), center));
+  }
+
+  private async placeStamp(asset: MapAsset, pos: Vec): Promise<void> {
+    const element = this.registry.createImageElement(uuidv4(), asset.id, asset.imageUrl, pos.x, pos.y, asset.name);
+    try {
+      const img = await this.loadImage(this.proxyUrl(asset.imageUrl));
+      Object.assign(element, fitSize(img.naturalWidth, img.naturalHeight, this.registry.defaultImageSize));
+    } catch { /* keep the default square footprint */ }
+    if (!this.destroyed) this.addElement(element);
+  }
+
+  /** Deletes a stamp after confirming; its image file goes too, so placed copies are called out. */
+  deleteAsset(asset: MapAsset): void {
+    if (!this.map) return;
+    const mapId = this.map.id;
+    this.mapService.getBySeries(this.map.seriesId).pipe(
+      map(maps => maps.filter(m => m.id !== mapId).flatMap(m => m.elements ?? [])),
+      map(others => [...others, ...this.elements()].filter(e => e.kind === 'image' && e.imageUrl === asset.imageUrl).length),
+      catchError(() => of(null)),
+      switchMap(uses => {
+        const warning =
+          uses === null ? ' Any copies already placed on maps will lose their picture.'
+          : uses > 0 ? ` It is placed ${uses === 1 ? 'once' : uses + ' times'} on maps in this series, and ${uses === 1 ? 'that copy' : 'those copies'} will lose ${uses === 1 ? 'its' : 'their'} picture.`
+          : '';
+        const data: ConfirmDialogData = {
+          title: 'Delete stamp?',
+          message: `"${asset.name}" will be permanently deleted.${warning}`,
+          confirm: 'Delete',
+        };
+        return this.dialog.open(ConfirmDialogComponent, { data, width: '420px' }).afterClosed();
+      }),
+      filter(Boolean),
+      switchMap(() => this.assetService.delete(asset.id)),
+    ).subscribe({
+      next: () => this.assets.update(list => list.filter(a => a.id !== asset.id)),
+      error: () => this.snackBar.open('The stamp could not be deleted.', 'Dismiss', { duration: 5000 }),
     });
   }
 
@@ -1400,7 +1605,8 @@ export class MapEditorComponent implements OnDestroy {
   }
 
   isCollapsed(name: string): boolean {
-    return this.collapsed().has(name);
+    // A search shows its matches even inside collapsed categories.
+    return !this.stampQuery() && this.collapsed().has(name);
   }
 
   toggleCollapse(name: string): void {
@@ -1471,6 +1677,7 @@ export class MapEditorComponent implements OnDestroy {
       error: () => {
         this.uploading.set(false);
         input.value = '';
+        this.snackBar.open('The stamp could not be uploaded.', 'Dismiss', { duration: 5000 });
       },
     });
   }
@@ -1501,7 +1708,7 @@ export class MapEditorComponent implements OnDestroy {
 
     dialogRef.afterClosed().subscribe((result: ImageGenResult | undefined) => {
       if (!result) return;
-      const name = result.prompt.trim().slice(0, 40) || 'Generated stamp';
+      const name = stampNameFromPrompt(result.prompt);
       // Stamps sit on top of the map, so always ask for a cut-out with no backdrop.
       const prompt = `${result.prompt.trim()}. The image must have a transparent background with no scenery or backdrop behind the subject.`;
       this.generatingStamp.set(true);
@@ -1512,7 +1719,10 @@ export class MapEditorComponent implements OnDestroy {
             this.assets.update(list => [...list, asset]);
             this.generatingStamp.set(false);
           },
-          error: () => this.generatingStamp.set(false),
+          error: () => {
+            this.generatingStamp.set(false);
+            this.snackBar.open('The stamp could not be generated.', 'Dismiss', { duration: 5000 });
+          },
         });
     });
   }
@@ -1526,8 +1736,10 @@ export class MapEditorComponent implements OnDestroy {
     this.zone.runOutsideAngular(() => this.renderBackground());
   }
 
-  onGridSize(size: number): void {
-    const n = Math.max(0, Math.round(size));
+  onGridSize(input: HTMLInputElement): void {
+    const n = normalizeGridSize(input.value) ?? this.gridSize();
+    input.value = String(n);
+    if (n === this.gridSize()) return;
     this.gridSize.set(n);
     if (this.map) this.map.background.gridSize = n;
     this.markDirty();
@@ -1558,6 +1770,7 @@ export class MapEditorComponent implements OnDestroy {
       error: () => {
         this.uploadingBg.set(false);
         input.value = '';
+        this.snackBar.open('The background could not be uploaded.', 'Dismiss', { duration: 5000 });
       },
     });
   }
@@ -1574,17 +1787,36 @@ export class MapEditorComponent implements OnDestroy {
   private onWheel(e: Konva.KonvaEventObject<WheelEvent>): void {
     e.evt.preventDefault();
     if (!this.stage) return;
-    const scaleBy = 1.08;
-    const old = this.stage.scaleX();
     const pointer = this.stage.getPointerPosition();
-    if (!pointer) return;
-    const mousePoint = { x: (pointer.x - this.stage.x()) / old, y: (pointer.y - this.stage.y()) / old };
-    const next = e.evt.deltaY > 0 ? old / scaleBy : old * scaleBy;
-    const clamped = Math.min(4, Math.max(0.1, next));
-    this.stage.scale({ x: clamped, y: clamped });
-    this.stage.position({ x: pointer.x - mousePoint.x * clamped, y: pointer.y - mousePoint.y * clamped });
+    if (pointer) this.zoomTo(this.stage.scaleX() * wheelZoomFactor(e.evt), pointer);
+  }
+
+  /** Zooms about a point on the canvas (the middle by default). */
+  private zoomTo(scale: number, anchor?: Vec): void {
+    if (!this.stage) return;
+    this.fitted = false;
+    const from = this.stage.scaleX();
+    const to = clampZoom(scale);
+    const at = anchor ?? { x: this.stage.width() / 2, y: this.stage.height() / 2 };
+    this.stage.position(zoomAround(at, this.stage.position(), from, to));
+    this.stage.scale({ x: to, y: to });
+    this.viewChanged();
+  }
+
+  private viewChanged(): void {
+    if (!this.stage) return;
+    const scale = this.stage.scaleX();
+    if (scale !== this.zoom()) this.zone.run(() => this.zoom.set(scale));
     this.refreshHandles();
     this.stage.batchDraw();
+  }
+
+  zoomBy(factor: number): void {
+    this.zone.runOutsideAngular(() => this.zoomTo((this.stage?.scaleX() ?? 1) * factor));
+  }
+
+  zoomActual(): void {
+    this.zone.runOutsideAngular(() => this.zoomTo(1));
   }
 
   /** Fits the whole map into the viewport on first render. */
@@ -1596,8 +1828,8 @@ export class MapEditorComponent implements OnDestroy {
     const scale = Math.min(sw / this.map.width, sh / this.map.height) * 0.95;
     this.stage.scale({ x: scale, y: scale });
     this.stage.position({ x: (sw - this.map.width * scale) / 2, y: (sh - this.map.height * scale) / 2 });
-    this.refreshHandles();
-    this.stage.batchDraw();
+    this.fitted = true;
+    this.viewChanged();
   }
 
   resetView(): void {
@@ -1629,17 +1861,27 @@ export class MapEditorComponent implements OnDestroy {
   private static readonly HISTORY_LIMIT = 100;
   /** Edits closer together than this (slider drags, typing) share one undo step. */
   private static readonly HISTORY_MERGE_MS = 400;
-  /** JSON of the elements as of the last recorded change. */
-  private historyBase = '[]';
+  /** JSON of the editable state as of the last recorded change. */
+  private historyBase = '';
   private undoStack: string[] = [];
   private redoStack: string[] = [];
   private lastHistoryMs = 0;
   readonly canUndo = signal(false);
   readonly canRedo = signal(false);
 
+  private historySnapshot(): string {
+    const state: HistoryState = {
+      elements: this.elements(),
+      bgColor: this.bgColor(),
+      bgImageUrl: this.bgImageUrl(),
+      gridSize: this.gridSize(),
+    };
+    return JSON.stringify(state);
+  }
+
   /** Records the state before the change that just happened. Call from markDirty. */
   private recordHistory(): void {
-    const current = JSON.stringify(this.elements());
+    const current = this.historySnapshot();
     if (current === this.historyBase) return;
     const now = Date.now();
     if (now - this.lastHistoryMs > MapEditorComponent.HISTORY_MERGE_MS || !this.undoStack.length) {
@@ -1658,6 +1900,7 @@ export class MapEditorComponent implements OnDestroy {
     if (this.mode() !== 'select') {
       if (this.draftPoints.length) {
         this.draftPoints.pop();
+        this.syncDraftCount();
         this.zone.runOutsideAngular(() => this.renderDraft());
       }
       return;
@@ -1680,8 +1923,17 @@ export class MapEditorComponent implements OnDestroy {
     this.historyBase = json;
     this.lastHistoryMs = 0;
     this.selectedVertex.set(-1);
-    const restored = JSON.parse(json) as MapElement[];
+    const state = JSON.parse(json) as HistoryState;
+    const restored = state.elements;
     this.elements.set(restored);
+    const bgChanged =
+      state.bgColor !== this.bgColor() || state.bgImageUrl !== this.bgImageUrl() || state.gridSize !== this.gridSize();
+    if (bgChanged) {
+      this.bgColor.set(state.bgColor);
+      this.bgImageUrl.set(state.bgImageUrl);
+      this.gridSize.set(state.gridSize);
+      this.zone.runOutsideAngular(() => this.renderBackground());
+    }
     if (this.selectedId() && !restored.some(e => e.id === this.selectedId())) this.selectedId.set(null);
     this.canUndo.set(this.undoStack.length > 0);
     this.canRedo.set(this.redoStack.length > 0);
@@ -1743,6 +1995,10 @@ export class MapEditorComponent implements OnDestroy {
     ).subscribe({
       next: saved => {
         this.map = saved;
+        this.headerService.set([
+          { label: 'Maps', link: '/series/' + saved.seriesId + '/maps' },
+          { label: saved.title },
+        ]);
         // Edits made while the request was in flight stay unsaved.
         if (savedAt === this.editVersion) {
           this.unsaved = false;
@@ -1818,17 +2074,50 @@ export class MapEditorComponent implements OnDestroy {
 
   // ===================== Keyboard =====================
 
+  /** Space-drag pans from anywhere, even over a territory or while drawing. */
+  private setPanning(on: boolean): void {
+    if (this.panning === on || !this.stage) return;
+    this.panning = on;
+    const drawing = this.mode() !== 'select';
+    this.stage.draggable(on || !drawing);
+    this.elementLayer?.listening(!on && !drawing);
+    this.overlayLayer?.listening(!on);
+    this.stage.container().style.cursor = on ? 'grab' : '';
+  }
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    if (e.key === ' ') this.setPanning(false);
+  };
+
+  private onWindowBlur = () => this.setPanning(false);
+
   private onKeyDown = (e: KeyboardEvent) => {
+    // Open dialogs, menus and selects own the keyboard.
+    if (document.querySelector('.cdk-overlay-container :is(mat-dialog-container, .mat-mdc-menu-panel, .mat-mdc-select-panel)')) return;
+    const mod = e.metaKey || e.ctrlKey;
+    // Saving works from anywhere, including while typing a name.
+    if (mod && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (this.hasUnsavedChanges()) this.zone.run(() => this.save());
+      return;
+    }
     if (e.key === 'Escape' && this.mode() !== 'select') {
       this.zone.run(() => this.cancelPath());
       return;
     }
     // Don't hijack typing in inputs.
-    const tag = (e.target as HTMLElement)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable || target?.getAttribute('role') === 'combobox') return;
+    const onButton = !!target?.closest('button, a, [role="button"]');
+    if (e.key === ' ' && !onButton) {
       e.preventDefault();
-      this.zone.run(() => this.save());
+      this.setPanning(true);
+      return;
+    }
+    if (e.key === 'Enter' && this.mode() !== 'select' && !onButton) {
+      e.preventDefault();
+      this.zone.run(() => this.finishPath());
       return;
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
@@ -1841,7 +2130,20 @@ export class MapEditorComponent implements OnDestroy {
       this.zone.run(() => this.redo());
       return;
     }
+    if (mod && e.key.toLowerCase() === 'd' && this.selectedId()) {
+      e.preventDefault();
+      this.zone.run(() => this.duplicateSelected());
+      return;
+    }
+    if (mod) return;
+    if (e.key === '+' || e.key === '=') return this.zoomBy(1.25);
+    if (e.key === '-') return this.zoomBy(0.8);
+    if (e.key === '0') return this.resetView();
     if (!this.selectedId()) return;
+    if (e.key === 'Escape') {
+      this.zone.run(() => this.select(null));
+      return;
+    }
     const step = e.shiftKey ? 10 : 1;
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
