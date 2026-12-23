@@ -279,9 +279,12 @@ export class ReadAloudService {
   }
 
   async loadVoices(): Promise<void> {
-    if (!this.engine || this.voicesLoaded) return;
+    if (!this.engine) return;
+    // Fetched once by their clients, but asked again here if that failed.
+    const online = Promise.all([this.loadAzureVoices(), this.loadPremiumVoices()]);
+    if (this.voicesLoaded) { await online; return; }
     const language = this.storage ? navigatorLanguage() : 'en-US';
-    const [device] = await Promise.all([this.engine.getVoices(), this.loadAzureVoices(), this.loadPremiumVoices()]);
+    const [device] = await Promise.all([this.engine.getVoices(), online]);
     const voices = sortVoices(device, language);
     this.voicesLoaded = voices.length > 0;
     this.voices.set(voices);

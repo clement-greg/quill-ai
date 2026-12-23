@@ -356,6 +356,16 @@ describe('ReadAloudService', () => {
       expect(svc.voiceId()).toBe(JANE);
     });
 
+    it('tries again when the voice list is next opened after a failed load', async () => {
+      const { svc, premium } = setupPremium(true, JANE);
+      premium.voices.mockResolvedValue({ enabled: false, voices: [] });
+      await svc.loadVoices();
+      expect(svc.premiumEnabled()).toBe(false);
+      premium.voices.mockResolvedValue({ enabled: true, voices: [ROGER] } as unknown as PremiumVoices);
+      await svc.loadVoices();
+      expect(svc.premiumEnabled()).toBe(true);
+    });
+
     it('reads narration and characters in premium voices', async () => {
       const { svc, engine } = setupPremium(true, JANE);
       await svc.loadVoices();
