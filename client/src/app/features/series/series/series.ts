@@ -1,3 +1,5 @@
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
+import { VoiceModeService } from '@app/core/native/voice-mode.service';
 import { Component, inject, signal, OnInit, computed, effect } from '@angular/core';
 
 interface GreetingContext {
@@ -286,6 +288,7 @@ import { BookAudioService, proxyImageUrl } from '@app/features/books/book-audio/
 @Component({
   selector: 'app-series',
   imports: [
+    MatSlideToggleModule,
     FormsModule,
     MatButtonModule,
     MatIconModule,
@@ -314,6 +317,7 @@ export class SeriesComponent implements OnInit {
   readonly userSettings = inject(UserSettingsService);
   private tasksService = inject(TasksService);
   readonly audio = inject(BookAudioService);
+  readonly voiceMode = inject(VoiceModeService);
 
   /** Open-task count shown as a badge on the Explore "Tasks" tile (0 hides it). */
   readonly openTaskCount = signal(0);

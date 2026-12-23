@@ -31,6 +31,18 @@
         </div>
       </div>
 
+      @if (voiceMode.canListen) {
+        <section class="hey-quill">
+          <mat-icon aria-hidden="true">{{ voiceMode.listening() ? 'mic' : 'mic_none' }}</mat-icon>
+          <span class="hey-quill-text">
+            <span id="hey-quill-label" class="hey-quill-label">Listen for “Hey Quill”</span>
+            <span id="hey-quill-hint" class="hey-quill-hint">On while a book plays. Off after 5 minutes without use.</span>
+          </span>
+          <mat-slide-toggle [checked]="voiceMode.listening()" (change)="voiceMode.setListening($event.checked)"
+            aria-labelledby="hey-quill-label" aria-describedby="hey-quill-hint" />
+        </section>
+      }
+
       @if (audio.supported) {
         @if (audio.resumable(); as pos) {
         <section class="resume-listening" aria-labelledby="resume-listening-heading">

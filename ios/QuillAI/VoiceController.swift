@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import os
 
 private let log = Logger(subsystem: "com.elevatehomescriptions.quillai", category: "Voice")
@@ -7,6 +8,9 @@ private let log = Logger(subsystem: "com.elevatehomescriptions.quillai", categor
 @MainActor
 protocol VoiceReading: AnyObject {
     var isReading: Bool { get }
+    /// A book is loaded, playing or paused.
+    var isLoaded: Bool { get }
+    var onReadingChanged: (() -> Void)? { get set }
     var place: ReadAloudPlayer { get }
     func pause()
     func resume()
@@ -14,13 +18,15 @@ protocol VoiceReading: AnyObject {
 
 extension SpeechController: VoiceReading {
     var isReading: Bool { state == .playing }
+    var isLoaded: Bool { state != .idle }
     var place: ReadAloudPlayer { ReadAloudStatus.current() }
 }
 
 /// Voice mode: a spoken conversation with Quill, without Siri. Listens, asks the
-/// agent, says the answer, and listens for a follow-up. With "Keep listening" on
-/// it then waits for "Hey Quill", which works with the phone locked or another
-/// app open for as long as iOS lets Quill keep the microphone.
+/// agent, says the answer, and listens for a follow-up. While `keepListening` is
+/// on it then waits for "Hey Quill", which works with the phone locked or another
+/// app open for as long as iOS lets Quill keep the microphone. That goes on by
+/// itself when a book is read aloud, or with a switch, and off when unused.
 @MainActor
 final class VoiceController: ObservableObject {
     static let shared = VoiceController(listener: VoiceListener(), speaker: VoiceSpeaker(), reading: SpeechController.shared)
@@ -41,6 +47,9 @@ final class VoiceController: ObservableObject {
         var followUpPatience: Duration = .seconds(5)
         /// "Hey Quill" within this long of the last answer carries on that conversation.
         var memory: TimeInterval = 300
+        /// Waiting for "Hey Quill" this long without it, and with no book playing, turns the microphone off.
+        var idleLimit: TimeInterval = 300
+        var idleCheck: Duration = .seconds(5)
         /// Between tries at a microphone Siri is still using.
         var retry: Duration = .milliseconds(700)
     }
@@ -55,11 +64,12 @@ final class VoiceController: ObservableObject {
     @Published private(set) var needsSettings = false
     /// A call or another app has the microphone.
     @Published private(set) var interrupted = false
-    @Published private(set) var keepListening: Bool
+    /// Wait for "Hey Quill" between conversations. Not remembered: it starts off each launch.
+    @Published private(set) var keepListening = false { didSet { if keepListening != oldValue { onStatus?(status) } } }
 
-    /// Tells the web page whether the microphone is on.
-    var onActive: ((Bool) -> Void)?
-    var isActive: Bool { phase != .off }
+    /// Tells the web page whether the microphone is on, and the switch.
+    var onStatus: (([String: Any]) -> Void)?
+    var status: [String: Any] { ["active": phase != .off, "listening": keepListening] }
     var canKeepListening: Bool { listener.worksOnDevice }
 
     private let listener: VoiceListening
@@ -68,7 +78,6 @@ final class VoiceController: ObservableObject {
     private let ask: (String, [VoiceTurn], ReadAloudPlayer) async throws -> String
     private let defaults: UserDefaults
     private let timing: Timing
-    private static let keepKey = "voiceKeepListening"
     private static let voiceKey = "voiceId"
 
     private var history: [VoiceTurn] = []
@@ -80,12 +89,20 @@ final class VoiceController: ObservableObject {
     private var followingUp = false
     private var pausedReading = false
     private var starting = false
+    /// Turned off by hand during a book: leave it off until another is started.
+    private var declined = false
+    /// When "Hey Quill" was last of use, for the idle limit.
+    private var lastUsed = Date()
+    private var idle: Task<Void, Never>?
+    /// iOS only lets the microphone be turned on while the app is open.
+    private let appIsOpen: () -> Bool
     private var silence: Task<Void, Never>?
     private var turn: Task<Void, Never>?
 
     init(
         listener: VoiceListening, speaker: VoiceSpeaking, reading: VoiceReading,
         defaults: UserDefaults = .standard, timing: Timing = Timing(),
+        appIsOpen: @escaping () -> Bool = { UIApplication.shared.applicationState != .background },
         ask: @escaping (String, [VoiceTurn], ReadAloudPlayer) async throws -> String = {
             try await QuillAPI.ask($0, history: $1, player: $2)
         }
@@ -96,7 +113,7 @@ final class VoiceController: ObservableObject {
         self.defaults = defaults
         self.timing = timing
         self.ask = ask
-        keepListening = defaults.bool(forKey: Self.keepKey)
+        self.appIsOpen = appIsOpen
         speaker.voiceId = defaults.string(forKey: Self.voiceKey)
         listener.onTranscript = { [weak self] in self?.transcriptChanged($0) }
         listener.onFailing = { [weak self] in
@@ -105,6 +122,7 @@ final class VoiceController: ObservableObject {
             self.problem = VoiceError.notRecognizing.errorDescription
         }
         listener.onInterrupted = { [weak self] in self?.microphoneInterrupted($0) }
+        reading.onReadingChanged = { [weak self] in self?.readingChanged() }
     }
 
     // MARK: Controls
@@ -141,15 +159,64 @@ final class VoiceController: ObservableObject {
 
     func setKeepListening(_ on: Bool) {
         keepListening = on
-        defaults.set(on, forKey: Self.keepKey)
-        if on, phase == .off { Task { await waitForWakePhrase() } }
+        declined = !on && reading.isLoaded
+        lastUsed = Date()
+        if on, phase == .off {
+            Task {
+                await waitForWakePhrase()
+                // Couldn't: say why, wherever the switch was.
+                if keepListening, phase == .off, !starting {
+                    keepListening = false
+                    if problem == nil { problem = VoiceError.noWakePhrase.errorDescription }
+                    isPresented = true
+                }
+            }
+        }
         if !on, phase == .standby { turnOff() }
     }
 
-    /// The app came to the front: with "Keep listening" on, wait for "Hey Quill".
+    /// The app came to the front: a book may have been started from the lock
+    /// screen, where the microphone couldn't be turned on.
     func appBecameActive(signedIn: Bool) {
-        guard signedIn, keepListening, phase == .off, !starting else { return }
-        Task { await waitForWakePhrase() }
+        if signedIn { listenWithBook() }
+    }
+
+    private func readingChanged() {
+        // The countdown to turning off starts when the book stops.
+        lastUsed = Date()
+        if !reading.isLoaded { declined = false }
+        listenWithBook()
+    }
+
+    /// Waits for "Hey Quill" while a book is read, so a note can be added at any
+    /// time. Only once voice mode has been allowed the microphone: pressing play
+    /// shouldn't bring up permission questions.
+    private func listenWithBook() {
+        guard reading.isReading, !keepListening, !declined, !starting, appIsOpen(), listener.isAllowed else { return }
+        keepListening = true
+        guard phase == .off else { return }
+        Task {
+            await waitForWakePhrase()
+            if phase == .off { keepListening = false; problem = nil }
+        }
+    }
+
+    private func turnOffWhenIdle() {
+        idle?.cancel()
+        idle = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let check = self?.timing.idleCheck else { return }
+                try? await Task.sleep(for: check)
+                guard !Task.isCancelled, let self, self.phase == .standby else { return }
+                // A book playing counts as use, and a call isn't the author's silence.
+                if self.reading.isReading || self.interrupted { self.lastUsed = Date() }
+                guard Date().timeIntervalSince(self.lastUsed) >= self.timing.idleLimit else { continue }
+                log.info("Not used for a while: turning the microphone off")
+                self.keepListening = false
+                self.turnOff()
+                return
+            }
+        }
     }
 
     /// Turns the microphone off, e.g. on sign-out.
@@ -168,6 +235,7 @@ final class VoiceController: ObservableObject {
         heard = ""
         answer = ""
         isPresented = false
+        keepListening = false
         if phase != .off { turnOff() }
     }
 
@@ -176,7 +244,7 @@ final class VoiceController: ObservableObject {
     /// `patiently`: Siri may still have the microphone, so keep trying for a while.
     private func talk(patiently: Bool = false) {
         Task {
-            // Opening the app may already be starting the microphone ("Keep listening").
+            // It may already be starting, to wait for "Hey Quill".
             while starting { try? await Task.sleep(for: timing.retry) }
             var tries = patiently ? 8 : 1
             while !(await startMicrophone()) {
@@ -218,7 +286,9 @@ final class VoiceController: ObservableObject {
     /// cut off a "Hey Quill" that's just being said.
     private func standBy(midstream: Bool = false) {
         listener.openEnded = true
+        lastUsed = Date()
         phase = .standby
+        turnOffWhenIdle()
         if !midstream { resetListener(paused: false) }
     }
 
@@ -382,6 +452,7 @@ final class VoiceController: ObservableObject {
             // Quieten or restore other apps' audio. (Off already released it.)
             if phase != .off, !interrupted { try? AudioSession.activate() }
         }
-        onActive?(isActive)
+        if phase != .standby { idle?.cancel() }
+        onStatus?(status)
     }
 }

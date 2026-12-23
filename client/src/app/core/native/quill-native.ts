@@ -25,12 +25,16 @@ export interface QuillNative {
 export interface QuillNativeVoice {
   /** Opens voice mode and starts listening. Answers use `voiceId` (null for the default). */
   open(voiceId: string | null): void;
+  /** Turns waiting for "Hey Quill" on or off. Absent in older app builds. */
+  setListening?(on: boolean): void;
   /** Whether the microphone is on; changes arrive as `quillvoice` window events. */
   status(): Promise<NativeVoiceStatus>;
 }
 
 export interface NativeVoiceStatus {
   active: boolean;
+  /** Waiting for "Hey Quill" between conversations is on (the app turns it on with a book, and off when unused). */
+  listening?: boolean;
 }
 
 /** Window event the iOS app dispatches with a NativeVoiceStatus as `detail`. */

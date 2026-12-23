@@ -12,13 +12,28 @@ export class VoiceModeService {
   /** Only in iPhone app builds that have voice mode. */
   readonly supported = this.voice !== null;
   readonly active = signal(false);
+  /** The app can be told to wait for "Hey Quill". */
+  readonly canListen = typeof this.voice?.setListening === 'function';
+  /** It's waiting for "Hey Quill" (between conversations). */
+  readonly listening = signal(false);
 
   constructor() {
     if (!this.voice) return;
     inject(DOCUMENT).defaultView?.addEventListener(NATIVE_VOICE_EVENT, event =>
-      this.active.set((event as CustomEvent<NativeVoiceStatus>).detail.active));
+      this.update((event as CustomEvent<NativeVoiceStatus>).detail));
     // It may already be listening if the page reloaded.
-    this.voice.status().then(status => this.active.set(status.active), () => undefined);
+    this.voice.status().then(status => this.update(status), () => undefined);
+  }
+
+  setListening(on: boolean): void {
+    // Shown straight away; the app reports back if it couldn't.
+    this.listening.set(on);
+    this.voice?.setListening?.(on);
+  }
+
+  private update(status: NativeVoiceStatus): void {
+    this.active.set(status.active);
+    this.listening.set(status.listening ?? false);
   }
 
   /** Starts a conversation, answered in the voice chosen for read-aloud. */

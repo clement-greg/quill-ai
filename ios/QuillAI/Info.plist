@@ -87,7 +87,7 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Quill AI uses your photos when you add one to a chat or an entity.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Quill AI uses the microphone when you dictate to Ask Quill or talk to it in voice mode, including listening for “Hey Quill” if you turn on Keep listening.</string>
+	<string>Quill AI uses the microphone when you dictate to Ask Quill or talk to it in voice mode, including listening for “Hey Quill” while a book is read aloud or when you turn it on.</string>
 	<key>NSSiriUsageDescription</key>
 	<string>Siri can save thoughts to Quill AI and answer questions about your story.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

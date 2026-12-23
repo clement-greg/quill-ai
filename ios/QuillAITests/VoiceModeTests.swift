@@ -110,6 +110,7 @@ private final class FakeListener: VoiceListening {
     var onInterrupted: ((Bool) -> Void)?
     var onFailing: (() -> Void)?
     var worksOnDevice = true
+    var isAllowed = true
     var openEnded = false
     var error: Error?
     /// Fail this many starts, as while Siri has the microphone.
@@ -144,7 +145,10 @@ private final class FakeSpeaker: VoiceSpeaking {
 
 @MainActor
 private final class FakeReading: VoiceReading {
-    var isReading = false
+    var isLoaded = false
+    var onReadingChanged: (() -> Void)?
+    var isReading = false { didSet { if isReading { isLoaded = true }; if isReading != oldValue { onReadingChanged?() } } }
+    func finish() { isLoaded = false; isReading = false; onReadingChanged?() }
     var place: ReadAloudPlayer { ReadAloudPlayer(active: true, playhead: ["chapterId": "c1"]) }
     func pause() { isReading = false }
     func resume() { isReading = true }
@@ -157,6 +161,7 @@ final class VoiceConversationTests: XCTestCase {
     private let reading = FakeReading()
     private var asked: [(question: String, history: [VoiceTurn], player: ReadAloudPlayer)] = []
     private var failure: Error?
+    private var appIsOpen = true
     private var defaults: UserDefaults!
 
     override func setUp() async throws {
@@ -164,10 +169,11 @@ final class VoiceConversationTests: XCTestCase {
         defaults.removePersistentDomain(forName: "voice-tests")
     }
 
-    private func make(pause: Duration = .milliseconds(60), patience: Duration = .milliseconds(400)) -> VoiceController {
+    private func make(pause: Duration = .milliseconds(60), patience: Duration = .milliseconds(400), idleLimit: TimeInterval = 60) -> VoiceController {
         VoiceController(
             listener: listener, speaker: speaker, reading: reading, defaults: defaults,
-            timing: .init(pause: pause, patience: patience, followUpPatience: patience, retry: .milliseconds(20)),
+            timing: .init(pause: pause, patience: patience, followUpPatience: patience, idleLimit: idleLimit, idleCheck: .milliseconds(20), retry: .milliseconds(20)),
+            appIsOpen: { [unowned self] in self.appIsOpen },
             ask: { [unowned self] question, history, player in
                 self.asked.append((question, history, player))
                 if let failure = self.failure { throw failure }
@@ -201,7 +207,6 @@ final class VoiceConversationTests: XCTestCase {
     func testWakePhraseAddsANoteWhileReadingThenReadingResumes() async {
         let voice = make()
         reading.isReading = true
-        voice.setKeepListening(true)
         await wait("standby") { voice.phase == .standby }
         XCTAssertTrue(reading.isReading, "Waiting for the wake phrase doesn't stop the book")
 
@@ -294,7 +299,6 @@ final class VoiceConversationTests: XCTestCase {
     func testStopReadingLeavesTheBookPaused() async {
         let voice = make()
         reading.isReading = true
-        voice.setKeepListening(true)
         await wait("standby") { voice.phase == .standby }
         listener.onTranscript?("Hey Quill stop reading")
         await wait("standby again") { voice.phase == .standby }
@@ -314,21 +318,94 @@ final class VoiceConversationTests: XCTestCase {
         await wait("off after the answer") { self.speaker.said.count == 1 && voice.phase == .off }
     }
 
-    func testKeepListeningStartsOnceOnDeviceSpeechIsReady() async {
+    func testWaitsForOnDeviceSpeechToBeReady() async {
         listener.worksOnDevice = false
-        defaults.set(true, forKey: "voiceKeepListening")
         let voice = make()
-        voice.appBecameActive(signedIn: true)
+        voice.setKeepListening(true)
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(voice.phase, .off)
         listener.worksOnDevice = true
         await wait("standby") { voice.phase == .standby }
     }
 
+    func testPlayingABookTurnsItOnUntilItHasBeenUnusedForAWhile() async {
+        let voice = make(idleLimit: 0.15)
+        reading.isReading = true
+        await wait("standby") { voice.phase == .standby }
+        XCTAssertTrue(voice.keepListening)
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(voice.phase, .standby, "Stays on for as long as the book plays")
+
+        reading.isReading = false
+        XCTAssertEqual(voice.phase, .standby, "Still there just after pausing")
+        await wait("off") { voice.phase == .off }
+        XCTAssertFalse(voice.keepListening)
+        XCTAssertFalse(listener.running)
+        reading.isReading = true
+        await wait("on again with the book") { voice.phase == .standby }
+    }
+
+    func testTheSwitchTurnsItselfOffWhenUnused() async {
+        let voice = make(patience: .milliseconds(60), idleLimit: 0.2)
+        voice.setKeepListening(true)
+        await wait("standby") { voice.phase == .standby }
+        try? await Task.sleep(for: .milliseconds(120))
+        listener.onTranscript?("Hey Quill who is Elara")
+        await wait("answered and waiting") { self.asked.count == 1 && voice.phase == .standby }
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(voice.phase, .standby, "Using it starts the time over")
+        await wait("off") { voice.phase == .off && !voice.keepListening }
+    }
+
+    func testTurnedOffByHandItStaysOffForThatBook() async {
+        let voice = make()
+        reading.isReading = true
+        await wait("standby") { voice.phase == .standby }
+        listener.onTranscript?("Hey Quill stop listening")
+        await wait("off") { voice.phase == .off }
+        XCTAssertTrue(reading.isReading)
+        reading.pause()
+        reading.resume()
+        voice.appBecameActive(signedIn: true)
+        try? await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(voice.phase, .off)
+        reading.finish()
+        reading.isReading = true
+        await wait("on for the next book") { voice.phase == .standby }
+    }
+
+    func testABookStartedFromTheLockScreenWaitsForTheAppToOpen() async {
+        appIsOpen = false
+        let voice = make()
+        reading.isReading = true
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(voice.phase, .off)
+        appIsOpen = true
+        voice.appBecameActive(signedIn: true)
+        await wait("standby") { voice.phase == .standby }
+    }
+
+    func testABookNeverAsksForPermission() async {
+        listener.isAllowed = false
+        let voice = make()
+        reading.isReading = true
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertFalse(voice.keepListening)
+        XCTAssertFalse(listener.running)
+    }
+
+    func testTheSwitchExplainsWhenItCantTurnOn() async {
+        listener.error = VoiceError.microphoneDenied
+        let voice = make()
+        voice.setKeepListening(true)
+        await wait("explained") { voice.isPresented }
+        XCTAssertFalse(voice.keepListening)
+        XCTAssertTrue(voice.needsSettings)
+    }
+
     func testAPhoneCallEndsTheTurnAndListeningComesBack() async {
         let voice = make()
         reading.isReading = true
-        voice.setKeepListening(true)
         await wait("standby") { voice.phase == .standby }
         listener.onTranscript?("Hey Quill add a")
         listener.onInterrupted?(true)
