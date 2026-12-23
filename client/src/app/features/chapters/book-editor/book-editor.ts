@@ -3,6 +3,7 @@ import {
   afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild, viewChildren,
 } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
+import { cleanEditorHtml } from '@app/shared/rich-text-editor/editor-html-clean';
 import { RichTextEditorComponent, SuggestedEntityCard } from '@app/shared/rich-text-editor/rich-text-editor';
 import { Entity } from '@shared/models/entity.model';
 import { UserSettingsService } from '@app/core/services/user-settings.service';
@@ -108,6 +109,7 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
   ctxMenuExtraItemSelected = output<{ id: string; captureText: string; narratorCaptureText: string; surroundingText: string }>();
   aiAssistRequested = output<void>();
   reviewSuggestionHovered = output<string | null>();
+  noteHovered = output<string | null>();
   reviewSuggestionAction = output<{ id: string; action: 'accept' | 'reject' }>();
   noteRequest = output<void>();
   moveTextRequest = output<{ text: string }>();
@@ -817,7 +819,7 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
   /** A chapter's HTML with page spacers in place, laid out on the measuring copy. */
   private paginatedHtml(ch: BookChapter): string {
     const flow = this.measureFlow().nativeElement;
-    flow.innerHTML = ch.content || '';
+    flow.innerHTML = cleanEditorHtml(ch.content || '');
     paginateChapter(flow, this.measureSection().nativeElement);
     flow.querySelectorAll('[contenteditable]').forEach(el => el.removeAttribute('contenteditable'));
     flow.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));

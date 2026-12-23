@@ -214,6 +214,8 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
   noteInputLeft = signal(0);
   noteInputText = signal('');
   highlightedNoteId = signal<string | null>(null);
+  /** Note under the pointer, in the panel or in the text; lit up in both. */
+  hoveredNoteId = signal<string | null>(null);
   /** Id of the note currently being edited inline (click-to-edit), or null. */
   editingNoteId = signal<string | null>(null);
   editingNoteText = signal('');
@@ -1679,9 +1681,23 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
 
   deleteNote(noteId: string): void {
     if (this.editingNoteId() === noteId) this.cancelEditNote();
+    this.setHoveredNote(null);
     this.notes.update(ns => ns.filter(n => n.id !== noteId));
     this.editorRef?.removeNoteSpan(noteId);
     this.scheduleNotesDraftSave();
+  }
+
+  setHoveredNote(noteId: string | null): void {
+    this.hoveredNoteId.set(noteId);
+    this.editorRef?.highlightNote(noteId);
+  }
+
+  /** A note's text was hovered: light up its note, scrolled into view in the panel. */
+  onNoteTextHovered(noteId: string | null): void {
+    this.setHoveredNote(noteId);
+    if (!noteId) return;
+    document.querySelector(`[data-note-item="${CSS.escape(noteId)}"]`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   scrollToNote(noteId: string): void {

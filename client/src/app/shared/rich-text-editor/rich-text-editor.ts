@@ -27,6 +27,7 @@ import { disableSpellcheckOnEntityReferences } from '@app/shared/entity-referenc
 import { AI_BLOCK_SELECTOR, clearAiMarkOnEmptyBlocks } from './ai-authorship';
 import { entityReferenceBeforeCaret, placeCaret, restoreCursor, saveCursor, textCaretAfter, textCaretBefore } from './cursor-anchor';
 import { cleanEditorHtml } from './editor-html-clean';
+import { noteSpans, paintNoteHover } from './note-highlight';
 import { FindHighlights, FindState, scrollMatchToCenter } from './find-highlights';
 import { DialogueSpeakersComponent } from './dialogue-speakers';
 
@@ -131,6 +132,8 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
 
   /** Quill Editor: the suggestion currently hovered in the document (or null). */
   reviewSuggestionHovered = output<string | null>();
+  /** The note whose text is under the pointer (or null). */
+  noteHovered = output<string | null>();
   /** Quill Editor: accept/reject invoked from a decoration's inline popover. */
   reviewSuggestionAction = output<{ id: string; action: 'accept' | 'reject' }>();
 
@@ -412,6 +415,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   ngOnDestroy(): void {
     this.passageHighlightCleanup?.();
     this.find?.clear();
+    if (this.hoveredNoteId !== null) paintNoteHover(null, null);
     if (this.emitTimer) clearTimeout(this.emitTimer);
     if (this.grammarTimer) clearTimeout(this.grammarTimer);
     if (this.longPressTimer) clearTimeout(this.longPressTimer);
@@ -670,14 +674,17 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   removeNoteSpan(noteId: string): void {
     if (!this.editorRef) return;
     const editor = this.editorRef.nativeElement;
-    const span = editor.querySelector(`[data-note-id="${noteId}"]`);
-    if (!span) return;
-    const parent = span.parentNode!;
-    while (span.firstChild) parent.insertBefore(span.firstChild, span);
-    parent.removeChild(span);
+    const spans = noteSpans(editor, noteId);
+    if (spans.length === 0) return;
+    spans.forEach(span => this.unwrapElement(span));
     this.editorContent = editor.innerHTML;
     this.scheduleEmit();
     this.scheduleMinimap();
+  }
+
+  /** Lights up a note's text while the note is hovered; null clears it. */
+  highlightNote(noteId: string | null): void {
+    paintNoteHover(this.editorRef?.nativeElement ?? null, noteId);
   }
 
   scrollToNoteSpan(noteId: string): void {
@@ -755,6 +762,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   private reviewSuggestions = new Map<string, ReviewDecoration>();
   /** The suggestion id last reported as hovered, to debounce repeat emits. */
   private hoveredReviewId: string | null = null;
+  private hoveredNoteId: string | null = null;
 
   // Inline accept/reject popover (mirrors the grammar popover pattern).
   reviewPopoverVisible = signal(false);
@@ -964,6 +972,14 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
       this.hoveredReviewId = id;
       this.reviewSuggestionHovered.emit(id);
     }
+  }
+
+  /** Reports note hover to the host (doc→sidebar sync). */
+  private updateNoteHover(target: HTMLElement | null): void {
+    const id = target?.closest?.('[data-note-id]')?.getAttribute('data-note-id') ?? null;
+    if (id === this.hoveredNoteId) return;
+    this.hoveredNoteId = id;
+    this.noteHovered.emit(id);
   }
 
   /** Returns the chapter as ordered top-level blocks for an AI review pass.
@@ -2066,6 +2082,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
 
     // Quill Editor: report which decoration (if any) is under the cursor.
     this.updateReviewHover(target);
+    this.updateNoteHover(target);
 
     // Photo reference icon hover
     const photoRefEl = target.closest?.('.photo-ref-icon') as HTMLElement | null;
@@ -2125,6 +2142,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   }
 
   onEditorMouseLeave(): void {
+    this.updateNoteHover(null);
     this.scheduleHidePopup();
     if (this.photoRefPopupShowTimer) { clearTimeout(this.photoRefPopupShowTimer); this.photoRefPopupShowTimer = null; }
     this.scheduleHidePhotoRefPopup();
