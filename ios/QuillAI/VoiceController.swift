@@ -37,6 +37,8 @@ final class VoiceController: ObservableObject {
         var pause: Duration = .seconds(1.8)
         /// Wait for them to start.
         var patience: Duration = .seconds(8)
+        /// The same after an answer, before going back to waiting for "Hey Quill".
+        var followUpPatience: Duration = .seconds(5)
         /// "Hey Quill" within this long of the last answer carries on that conversation.
         var memory: TimeInterval = 300
         /// Between tries at a microphone Siri is still using.
@@ -73,6 +75,9 @@ final class VoiceController: ObservableObject {
     private var lastAnswered = Date.distantPast
     /// This turn started with "Hey Quill", which is still in the transcript.
     private var afterWakePhrase = false
+    /// Times "Hey Quill" has been answered in the current transcript, to notice it being said again.
+    private var wakePhrases = 0
+    private var followingUp = false
     private var pausedReading = false
     private var starting = false
     private var silence: Task<Void, Never>?
@@ -209,16 +214,24 @@ final class VoiceController: ObservableObject {
         }
     }
 
-    private func standBy() {
+    /// `midstream`: nothing was said, so leave the recognizer running rather than
+    /// cut off a "Hey Quill" that's just being said.
+    private func standBy(midstream: Bool = false) {
         listener.openEnded = true
         phase = .standby
-        listener.reset(paused: false)
+        if !midstream { resetListener(paused: false) }
+    }
+
+    private func resetListener(paused: Bool) {
+        wakePhrases = 0
+        listener.reset(paused: paused)
     }
 
     /// Starts listening to the author. `saying` is what followed "Hey Quill" so
     /// far, or nil when they didn't use it.
-    private func beginTurn(saying: String?) {
+    private func beginTurn(saying: String?, followUp: Bool = false) {
         cancelTurn()
+        followingUp = followUp
         if reading.isReading {
             pausedReading = true
             reading.pause()
@@ -230,7 +243,7 @@ final class VoiceController: ObservableObject {
         listener.openEnded = false
         phase = .listening
         // Keep the transcript after "Hey Quill": the question may already be under way.
-        if saying == nil { listener.reset(paused: false) }
+        if saying == nil { resetListener(paused: false) }
         speaker.chime(.listening)
         waitForSilence()
     }
@@ -238,11 +251,27 @@ final class VoiceController: ObservableObject {
     private func transcriptChanged(_ text: String) {
         switch phase {
         case .standby, .speaking:
-            guard canKeepListening, let command = WakePhrase.command(in: text) else { return }
+            let calls = WakePhrase.count(in: text)
+            guard canKeepListening, calls > wakePhrases, let command = WakePhrase.command(in: text) else { return }
             log.info("Heard the wake phrase")
+            wakePhrases = calls
             beginTurn(saying: command)
         case .listening:
             let said = WakePhrase.command(in: text) ?? (afterWakePhrase ? heard : text)
+            // Saying "Hey Quill" while it's already listening (say, for a
+            // follow-up) gets the same reply as when it was waiting. The most
+            // ever counted, as the recognizer goes back and forth on its guesses.
+            let calls = WakePhrase.count(in: text)
+            if calls > wakePhrases {
+                wakePhrases = calls
+                afterWakePhrase = true
+                followingUp = false
+                log.info("Heard the wake phrase again")
+                heard = said
+                speaker.chime(.listening)
+                waitForSilence()
+                return
+            }
             guard said != heard else { return }
             heard = said
             waitForSilence()
@@ -253,16 +282,18 @@ final class VoiceController: ObservableObject {
 
     private func waitForSilence() {
         silence?.cancel()
-        let wait = heard.isEmpty ? timing.patience : timing.pause
+        let wait = !heard.isEmpty ? timing.pause : followingUp ? timing.followUpPatience : timing.patience
         silence = Task { [weak self] in
             try? await Task.sleep(for: wait)
             guard !Task.isCancelled, let self, self.phase == .listening else { return }
-            if self.heard.isEmpty { self.endConversation() } else { self.submit() }
+            if self.heard.isEmpty { self.endConversation(midstream: true) } else { self.submit() }
         }
     }
 
     private func submit() {
         silence?.cancel()
+        // Only got as far as "Hey…" or "Quill": answer the call, not ask the agent about it.
+        if WakePhrase.isOnlyCalling(heard) { beginTurn(saying: nil); return }
         switch VoiceCommand(heard) {
         case .done: endConversation(); return
         case .stopReading: endConversation(resumeReading: false); return
@@ -274,7 +305,7 @@ final class VoiceController: ObservableObject {
         }
         let question = heard
         phase = .thinking
-        listener.reset(paused: true)
+        resetListener(paused: true)
         speaker.chime(.heard)
         turn = Task { [weak self] in await self?.respond(to: question) }
     }
@@ -295,7 +326,7 @@ final class VoiceController: ObservableObject {
         phase = .speaking
         // "Hey Quill" cuts the answer short, where the phone can listen for it privately.
         listener.openEnded = true
-        listener.reset(paused: !canKeepListening)
+        resetListener(paused: !canKeepListening)
         await speaker.speak(reply)
         guard !Task.isCancelled, phase == .speaking else { return }
         lastAnswered = Date()
@@ -304,14 +335,14 @@ final class VoiceController: ObservableObject {
 
     private func beginFollowUp() {
         turn = nil
-        beginTurn(saying: nil)
+        beginTurn(saying: nil, followUp: true)
     }
 
-    private func endConversation(resumeReading: Bool = true) {
+    private func endConversation(resumeReading: Bool = true, midstream: Bool = false) {
         guard phase != .off else { return }
         if keepListening, canKeepListening {
             cancelTurn()
-            standBy()
+            standBy(midstream: midstream)
             finishWithReading(resume: resumeReading)
         } else {
             turnOff(resumeReading: resumeReading)
@@ -344,6 +375,7 @@ final class VoiceController: ObservableObject {
     }
 
     private func phaseChanged() {
+        log.info("Voice mode: \(self.phase.rawValue, privacy: .public)")
         let conversing = phase != .off && phase != .standby
         if AudioSession.conversing != conversing {
             AudioSession.conversing = conversing

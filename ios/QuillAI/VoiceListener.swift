@@ -235,9 +235,13 @@ final class VoiceListener: NSObject, VoiceListening {
         request.taskHint = .dictation
         request.contextualStrings = ["Hey Quill", "Quill"]
         taskStarted = Date()
+        transcript.newRecognizer()
+        log.info("Recognizer \(self.generation, privacy: .public) started (open-ended: \(self.openEnded, privacy: .public), on device: \(request.requiresOnDeviceRecognition, privacy: .public))")
         let gen = generation
-        task = Self.recognize(recognizer, request) { [weak self] text, ended in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.heard(text, ended: ended, generation: gen) } }
+        task = Self.recognize(recognizer, request) { [weak self] text, phraseStart, ended in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.heard(text, endedPhraseAt: phraseStart, ended: ended, generation: gen) }
+            }
         }
         feed.send(to: request, replay: replay)
     }
@@ -245,21 +249,25 @@ final class VoiceListener: NSObject, VoiceListening {
     /// Outside the main actor, since the recognizer calls back on its own queue.
     nonisolated private static func recognize(
         _ recognizer: SFSpeechRecognizer, _ request: SFSpeechRecognitionRequest,
-        _ handler: @escaping @Sendable (String?, Bool) -> Void
+        _ handler: @escaping @Sendable (String?, TimeInterval?, Bool) -> Void
     ) -> SFSpeechRecognitionTask {
         recognizer.recognitionTask(with: request) { result, error in
-            handler(result?.bestTranscription.formattedString, error != nil || result?.isFinal == true)
+            if let error { log.info("Recognizer ended: \(error.localizedDescription, privacy: .public) (\((error as NSError).code, privacy: .public))") }
+            // Results carry metadata only when a phrase has ended.
+            let phraseStart = result?.speechRecognitionMetadata.map { _ in result?.bestTranscription.segments.first?.timestamp ?? 0 }
+            handler(result?.bestTranscription.formattedString, phraseStart, error != nil || result?.isFinal == true)
         }
     }
 
-    private func heard(_ text: String?, ended: Bool, generation gen: Int) {
+    private func heard(_ text: String?, endedPhraseAt phraseStart: TimeInterval?, ended: Bool, generation gen: Int) {
         guard gen == generation, wanted else { return }
         if let text, !text.isEmpty {
             failures = 0
             let before = transcript.text
-            transcript.update(text)
+            transcript.update(text, endedPhraseAt: phraseStart)
             if transcript.text != before {
                 lastHeard = Date()
+                log.debug("Recognizer \(gen, privacy: .public) heard \(self.transcript.text.count, privacy: .public) characters")
                 onTranscript?(transcript.text)
             }
         }
@@ -343,6 +351,7 @@ final class VoiceListener: NSObject, VoiceListening {
     /// The microphone changed (e.g. the car connected): start again with the new one.
     @objc nonisolated private func engineChanged(_ note: Notification) {
         let changed = note.object as? AVAudioEngine
+        log.info("Audio configuration changed")
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 guard self.wanted, !self.interrupted, changed === self.engine, !self.engine.isRunning else { return }
