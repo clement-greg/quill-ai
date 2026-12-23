@@ -394,6 +394,29 @@ final class VoiceConversationTests: XCTestCase {
         XCTAssertFalse(listener.running)
     }
 
+    func testSiriTurnsListeningOnOnceItLetsGoOfTheMicrophone() async {
+        listener.error = VoiceError.unavailable
+        let voice = make()
+        voice.listenFromSiri()
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(voice.phase, .off)
+        XCTAssertFalse(voice.isPresented)
+        listener.error = nil
+        await wait("standby") { voice.phase == .standby }
+        XCTAssertTrue(voice.keepListening)
+        XCTAssertFalse(voice.isPresented)
+        XCTAssertTrue(asked.isEmpty)
+    }
+
+    func testSiriCommandExplainsWhenTheMicrophoneIsntAllowed() async {
+        listener.error = VoiceError.microphoneDenied
+        let voice = make()
+        voice.listenFromSiri()
+        await wait("explained") { voice.isPresented }
+        XCTAssertFalse(voice.keepListening)
+        XCTAssertTrue(voice.needsSettings)
+    }
+
     func testTheSwitchExplainsWhenItCantTurnOn() async {
         listener.error = VoiceError.microphoneDenied
         let voice = make()

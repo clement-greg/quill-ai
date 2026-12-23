@@ -164,15 +164,38 @@ final class VoiceController: ObservableObject {
         if on, phase == .off {
             Task {
                 await waitForWakePhrase()
-                // Couldn't: say why, wherever the switch was.
-                if keepListening, phase == .off, !starting {
-                    keepListening = false
-                    if problem == nil { problem = VoiceError.noWakePhrase.errorDescription }
-                    isPresented = true
-                }
+                explainIfNotListening()
             }
         }
         if !on, phase == .standby { turnOff() }
+    }
+
+    /// The "Start listening" command: the same as turning the switch on, but
+    /// Siri may still have the microphone, so keep trying for a while. A chime
+    /// says it's ready, as the author may not be looking.
+    func listenFromSiri() {
+        keepListening = true
+        declined = false
+        lastUsed = Date()
+        Task {
+            var tries = 8
+            while phase == .off, keepListening, tries > 0 {
+                tries -= 1
+                await waitForWakePhrase()
+                guard phase == .off, canKeepListening, !needsSettings else { break }
+                try? await Task.sleep(for: timing.retry)
+            }
+            if phase == .standby { speaker.chime(.heard) }
+            explainIfNotListening()
+        }
+    }
+
+    /// The switch couldn't go on: turn it back and say why, wherever it was.
+    private func explainIfNotListening() {
+        guard keepListening, phase == .off, !starting else { return }
+        keepListening = false
+        if problem == nil { problem = VoiceError.noWakePhrase.errorDescription }
+        isPresented = true
     }
 
     /// The app came to the front: a book may have been started from the lock

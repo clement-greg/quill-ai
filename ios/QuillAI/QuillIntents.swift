@@ -169,6 +169,23 @@ struct TalkToQuillIntent: AppIntent {
     }
 }
 
+/// "Hey Siri, start listening in Quill AI" → opens the app and leaves it waiting
+/// for "Hey Quill", until it hasn't been used for a while. Has to open the app for
+/// the same reason as `TalkToQuillIntent`.
+struct StartListeningIntent: AppIntent {
+    static let title: LocalizedStringResource = "Start Listening"
+    static let description = IntentDescription("Opens Quill and listens for “Hey Quill”.")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        defer { ReadAloudStatus.resumeWhenSiriIsDone() }
+        // Signed out, the app opens on its sign-in page.
+        if SessionStore.refreshToken != nil { VoiceController.shared.listenFromSiri() }
+        return .result()
+    }
+}
+
 /// Phrases Siri recognizes as soon as the app is installed; no setup in the Shortcuts app.
 /// Every phrase must include the app name.
 struct QuillShortcuts: AppShortcutsProvider {
@@ -179,10 +196,21 @@ struct QuillShortcuts: AppShortcutsProvider {
                 "Talk to \(.applicationName)",
                 "Talk with \(.applicationName)",
                 "Start \(.applicationName) voice mode",
-                "Start listening in \(.applicationName)",
             ],
             shortTitle: "Talk to Quill",
             systemImageName: "waveform"
+        )
+        AppShortcut(
+            intent: StartListeningIntent(),
+            phrases: [
+                "Start listening in \(.applicationName)",
+                "Start listening with \(.applicationName)",
+                "Start \(.applicationName) listening",
+                "Turn on \(.applicationName) listening",
+                "Turn on listening in \(.applicationName)",
+            ],
+            shortTitle: "Start Listening",
+            systemImageName: "mic"
         )
         AppShortcut(
             intent: SaveThoughtIntent(),

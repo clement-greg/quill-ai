@@ -10,7 +10,8 @@ website in a `WKWebView`; the Swift code only adds what a web page can't do:
   - **"Hey Quill"** works at any time while Quill is waiting for it, including
     with the phone locked or another app open. That goes on by itself when a
     book is read aloud (once voice mode has been allowed the microphone), or
-    with the switch on the home page or the voice screen. It goes off after 5
+    with the switch on the home page or the voice screen, or by telling Siri
+    *"Start listening in Quill AI"*, which opens the app. It goes off after 5
     minutes without use unless a book is playing. Turned off by hand during a
     book, it stays off for that book. While waiting, speech is recognized on the
     phone and goes nowhere; only what follows "Hey Quill" is sent to Quill.
