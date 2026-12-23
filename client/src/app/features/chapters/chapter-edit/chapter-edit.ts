@@ -273,6 +273,9 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
   searchScope = signal<'chapter' | 'book'>('chapter');
   /** Which chapter the current book-wide match is in, for the find bar. */
   searchLocation = signal('');
+  /** The match being visited was edited away: `searchMatchIndex` is the one after
+   *  it, so "next" goes there rather than past it. */
+  private searchPending = false;
   private bookSearchCounts: { id: string; count: number }[] = [];
   private bookSearchTimer: ReturnType<typeof setTimeout> | null = null;
   private bookTextIndex = new BookTextIndex();
@@ -321,7 +324,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
         const ref = this.snackBar.open('Searching the whole book works in Book view', 'Switch to Book view', { duration: 6000 });
         ref.onAction().subscribe(() => this.setBookMode(true));
       }
-    } else if (e.key === 'Escape' && this.searchVisible()) {
+    } else if (e.key === 'Escape' && !e.defaultPrevented && this.searchVisible()) {
       this.closeSearch();
     }
   };
@@ -380,6 +383,11 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
       untracked(() => this.editorBridge.updateChapterOutlineAndNotes(outline, notes));
     });
 
+    // Edits, splits and merges change what a book-wide search finds.
+    effect(() => {
+      this.bookChapters();
+      untracked(() => { if (this.isBookSearch) this.syncSearch(); });
+    });
     // Follow the read-aloud player: highlight the paragraph being read and
     // move to the next chapter when playback reaches it.
     effect(() => {
@@ -1083,12 +1091,6 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
 
   onEditorContentChange(html: string): void {
     if (!this.chapter()) return;
-    if (this.searchVisible()) {
-      this.searchMatchCount.set(0);
-      this.searchMatchIndex.set(0);
-      this.searchVisible.set(false);
-      this.searchQuery.set('');
-    }
     this.scheduleDraftSave(html);
     this.scheduleMentionRefresh(html);
   }
@@ -1749,6 +1751,51 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     for (const editor of editors) editor?.clearSearchHighlights();
   }
 
+  /** Brings the count and position up to date after the text changed under an
+   *  open search. Never scrolls: the author is busy typing. */
+  private readonly syncSearch = (): void => {
+    if (!this.searchVisible() || !this.searchQuery().trim()) return;
+    if (this.isBookSearch) { this.syncBookSearch(); return; }
+    const state = this.editorRef?.searchState;
+    if (!state) return;
+    this.searchMatchCount.set(state.count);
+    this.searchMatchIndex.set(state.count ? state.index % state.count : 0);
+    this.searchPending = state.pending;
+  };
+
+  private syncBookSearch(): void {
+    // A new search is about to run and will count everything itself.
+    if (this.bookSearchTimer) return;
+    const place = locateMatch(this.bookSearchCounts.map(c => c.count), this.searchMatchIndex());
+    let current = place && { id: this.bookSearchCounts[place.chapter]!.id, local: place.local };
+    this.bookSearchCounts = this.bookChapters().map(c => {
+      const state = this.bookEditor()?.editorFor(c.id)?.searchState;
+      if (!state) return { id: c.id, count: this.countInChapter(c.id, c.content) };
+      current = { id: c.id, local: state.index };
+      this.searchPending = state.pending;
+      return { id: c.id, count: state.count };
+    });
+    const counts = this.bookSearchCounts.map(c => c.count);
+    const total = counts.reduce((a, b) => a + b, 0);
+    const chapter = this.bookSearchCounts.findIndex(c => c.id === current?.id);
+    const before = counts.slice(0, Math.max(0, chapter)).reduce((a, b) => a + b, 0);
+    const index = total && chapter >= 0 ? (before + Math.min(current!.local, counts[chapter]!)) % total : 0;
+    this.searchMatchCount.set(total);
+    this.searchMatchIndex.set(index);
+    this.showSearchLocation(locateMatch(counts, index)?.chapter);
+  }
+
+  /** Matches in a chapter's live text if its editor is mounted, else its stored text. */
+  private countInChapter(id: string, stored: string): number {
+    const html = this.bookEditor()?.editorFor(id)?.getContent() ?? this.bookSlots.get(id)?.content ?? stored;
+    return countMatches(this.bookTextIndex.runsFor(id, html), this.searchQuery());
+  }
+
+  private showSearchLocation(chapter: number | undefined): void {
+    this.searchLocation.set(chapter === undefined ? ''
+      : `Ch. ${chapter + 1} — ${this.bookChapters()[chapter]?.title || 'Untitled chapter'}`);
+  }
+
   private get isBookSearch(): boolean {
     return this.searchScope() === 'book' && this.bookMode();
   }
@@ -1767,11 +1814,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
       return;
     }
     const activeId = this.chapter()?.id;
-    this.bookSearchCounts = this.bookChapters().map(c => {
-      const live = this.bookEditor()?.editorFor(c.id)?.getContent();
-      const html = live ?? this.bookSlots.get(c.id)?.content ?? c.content;
-      return { id: c.id, count: countMatches(this.bookTextIndex.runsFor(c.id, html), query) };
-    });
+    this.bookSearchCounts = this.bookChapters().map(c => ({ id: c.id, count: this.countInChapter(c.id, c.content) }));
     const counts = this.bookSearchCounts.map(c => c.count);
     const total = counts.reduce((a, b) => a + b, 0);
     this.searchMatchCount.set(total);
@@ -1795,7 +1838,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     }
     const editor = await this.waitForBookEditor(entry.id);
     if (!editor || this.searchQuery() !== query || !this.searchVisible()) return;
-    const live = editor.highlightSearchMatches(query);
+    const live = editor.highlightSearchMatches(query, this.syncSearch);
     if (live !== entry.count) {
       // The live text can differ slightly from the stored text (e.g. a match
       // split by a grammar mark); keep the totals honest.
@@ -1803,8 +1846,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
       entry.count = live;
     }
     if (live > 0) editor.scrollToSearchMatch(Math.min(where.local, live - 1));
-    const title = this.bookChapters()[where.chapter]?.title || 'Untitled chapter';
-    this.searchLocation.set(`Ch. ${where.chapter + 1} — ${title}`);
+    this.showSearchLocation(where.chapter);
   }
 
   private async waitForBookEditor(id: string): Promise<RichTextEditorComponent | undefined> {
@@ -1818,6 +1860,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
 
   onSearchQueryChange(query: string): void {
     this.searchQuery.set(query);
+    this.searchPending = false;
     if (this.isBookSearch) {
       if (this.bookSearchTimer) clearTimeout(this.bookSearchTimer);
       this.bookSearchTimer = setTimeout(() => { this.bookSearchTimer = null; this.runBookSearch(); }, 150);
@@ -1829,7 +1872,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
       this.searchMatchIndex.set(0);
       return;
     }
-    const count = this.editorRef?.highlightSearchMatches(query) ?? 0;
+    const count = this.editorRef?.highlightSearchMatches(query, this.syncSearch) ?? 0;
     this.searchMatchCount.set(count);
     const idx = count > 0 ? 0 : 0;
     this.searchMatchIndex.set(idx);
@@ -1849,7 +1892,8 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
   nextSearchMatch(): void {
     const count = this.searchMatchCount();
     if (count === 0) return;
-    const next = (this.searchMatchIndex() + 1) % count;
+    const next = this.searchPending ? this.searchMatchIndex() : (this.searchMatchIndex() + 1) % count;
+    this.searchPending = false;
     this.searchMatchIndex.set(next);
     if (this.isBookSearch) void this.showBookMatch(next);
     else this.editorRef?.scrollToSearchMatch(next);
@@ -1859,6 +1903,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     const count = this.searchMatchCount();
     if (count === 0) return;
     const prev = (this.searchMatchIndex() - 1 + count) % count;
+    this.searchPending = false;
     this.searchMatchIndex.set(prev);
     if (this.isBookSearch) void this.showBookMatch(prev);
     else this.editorRef?.scrollToSearchMatch(prev);

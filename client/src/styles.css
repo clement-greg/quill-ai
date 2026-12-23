@@ -151,6 +151,15 @@ body.resizing-col, body.resizing-col * {
   background-color: color-mix(in srgb, var(--mat-sys-primary, #6750a4) 22%, transparent);
 }
 
+/* Find-in-page matches in the chapter editor (see find-highlights.ts). */
+::highlight(search-match) {
+  background-color: color-mix(in srgb, #ffd600 45%, transparent);
+}
+
+::highlight(search-match-active) {
+  background-color: color-mix(in srgb, #ff6d00 65%, transparent);
+}
+
 /* Who speaks a line of dialogue in the chapter editor, shown only on the line
    under the pointer or with its speaker card open (CSS Custom Highlight
    API; see dialogue-highlights.ts, whose SPEAKER_COLORS must match). */
