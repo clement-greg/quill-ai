@@ -217,6 +217,7 @@
                 (ctxMenuExtraItemSelected)="onEditorCtxMenuAction($event)"
                 (aiAssistRequested)="openAskQuill()"
                 (reviewSuggestionHovered)="onInlineReviewHovered($event)"
+                (noteHovered)="onNoteTextHovered($event)"
                 (reviewSuggestionAction)="onInlineReviewAction($event)"
                 (noteRequest)="onNoteRequest()"
                 (moveTextRequest)="onMoveTextRequest($event)" />
@@ -236,6 +237,7 @@
               (ctxMenuExtraItemSelected)="onEditorCtxMenuAction($event)"
               (aiAssistRequested)="openAskQuill()"
               (reviewSuggestionHovered)="onInlineReviewHovered($event)"
+              (noteHovered)="onNoteTextHovered($event)"
               (reviewSuggestionAction)="onInlineReviewAction($event)"
               (noteRequest)="onNoteRequest()"
               (moveTextRequest)="onMoveTextRequest($event)">
@@ -294,7 +296,9 @@
                           </p>
                         }
                         @for (note of notes(); track note.id) {
-                          <div class="note-item" [class.note-item-highlighted]="highlightedNoteId() === note.id"
+                          <div class="note-item" [class.note-item-highlighted]="highlightedNoteId() === note.id || hoveredNoteId() === note.id"
+                            [attr.data-note-item]="note.id"
+                            (mouseenter)="setHoveredNote(note.id)" (mouseleave)="setHoveredNote(null)"
                             (click)="scrollToNote(note.id)">
                             @if (note.createdByName || note.createdBy || note.createdByAvatar) {
                               <div class="note-author">

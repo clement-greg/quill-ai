@@ -160,6 +160,11 @@ body.resizing-col, body.resizing-col * {
   background-color: color-mix(in srgb, #ff6d00 65%, transparent);
 }
 
+/* Text of the note under the pointer (see note-highlight.ts). */
+::highlight(note-hover) {
+  background-color: color-mix(in srgb, #ff9800 45%, transparent);
+}
+
 /* Who speaks a line of dialogue in the chapter editor, shown only on the line
    under the pointer or with its speaker card open (CSS Custom Highlight
    API; see dialogue-highlights.ts, whose SPEAKER_COLORS must match). */

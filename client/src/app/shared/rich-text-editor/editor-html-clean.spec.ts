@@ -27,6 +27,21 @@ describe('cleanEditorHtml', () => {
     expect(d.querySelector('p')!.childNodes.length).toBe(1);
   });
 
+  it('removes a highlight color the browser copied onto typed text', () => {
+    const html = '<div>All these <span style="background-color: color(srgb 1 0.839216 0 / 0.45);">impressions </span>were</div>';
+    expect(cleanEditorHtml(html)).toBe('<div>All these impressions were</div>');
+  });
+
+  it('keeps the rest of an element whose background is removed', () => {
+    const html = '<p><span class="entity-reference" data-id="e1" style="background-color: red; font-style: italic;">Hector</span></p>';
+    expect(cleanEditorHtml(html)).toBe('<p><span class="entity-reference" data-id="e1" style="font-style: italic;">Hector</span></p>');
+  });
+
+  it('leaves the word "background" in the prose alone', () => {
+    const html = '<p>A <span class="note-indicator" data-note-id="n1">background</span> hum</p>';
+    expect(cleanEditorHtml(html)).toBe(html);
+  });
+
   it('leaves other marks alone', () => {
     const html = '<p><mark class="quill-review-highlight">kept</mark></p>';
     expect(cleanEditorHtml(html)).toBe(html);
