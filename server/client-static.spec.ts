@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import request from 'supertest';
 import { clientRoutes, findClientDir } from './client-static';
+import { serveTestApp } from './testing/test-app';
 
 const BUILD = path.join('client', 'dist', 'client', 'browser');
 
@@ -52,7 +53,7 @@ describe('client-static', () => {
 
   describe('clientRoutes', () => {
     it('serves static files and falls back to index.html for app routes', async () => {
-      const app = express().use(clientRoutes(writeBuild()));
+      const app = await serveTestApp(express().use(clientRoutes(writeBuild())));
 
       const asset = await request(app).get('/main.js');
       expect(asset.status).toBe(200);
@@ -64,7 +65,7 @@ describe('client-static', () => {
     });
 
     it('caches content-hashed assets forever', async () => {
-      const app = express().use(clientRoutes(writeBuild()));
+      const app = await serveTestApp(express().use(clientRoutes(writeBuild())));
 
       for (const url of ['/main-XWFOQL5H.js', '/media/icons-HKY7TYOV.woff2']) {
         const res = await request(app).get(url);
@@ -74,7 +75,7 @@ describe('client-static', () => {
     });
 
     it('never caches index.html or unhashed files without revalidating', async () => {
-      const app = express().use(clientRoutes(writeBuild()));
+      const app = await serveTestApp(express().use(clientRoutes(writeBuild())));
 
       for (const url of ['/', '/index.html', '/chapters/abc/edit']) {
         const res = await request(app).get(url);
@@ -85,7 +86,8 @@ describe('client-static', () => {
     });
 
     it('explains how to get the app when the client has not been built', async () => {
-      const res = await request(express().use(clientRoutes(null))).get('/series');
+      const app = await serveTestApp(express().use(clientRoutes(null)));
+      const res = await request(app).get('/series');
       expect(res.status).toBe(503);
       expect(res.type).toBe('text/plain');
       expect(res.text).toContain('http://localhost:6258');

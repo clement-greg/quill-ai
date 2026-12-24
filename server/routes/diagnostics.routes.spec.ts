@@ -11,14 +11,12 @@ jest.mock('openai', () => ({
   })),
 }));
 
-import express from 'express';
 import request from 'supertest';
 import config from '../config';
 import diagnosticsRoutes from './diagnostics.routes';
+import { makeTestApp } from '../testing/test-app';
 
-const app = express();
-app.use(express.json());
-app.use('/api/diagnostics', diagnosticsRoutes);
+const app = makeTestApp('/api/diagnostics', diagnosticsRoutes);
 
 const SECRET_KEY = 'super-secret-foundry-key';
 
