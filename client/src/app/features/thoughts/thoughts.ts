@@ -178,8 +178,10 @@ export class ThoughtsComponent implements OnInit {
         next: (page) => {
           if (seq !== this.requestSeq) return;
           // The page we were on emptied out (e.g. its last thought was deleted): step back.
-          if (page.items.length === 0 && page.total > 0 && this.pageIndex() > 0) {
-            this.pageIndex.set(Math.max(0, Math.ceil(page.total / this.pageSize()) - 1));
+          // Only ever move to a lower page, so an empty page that disagrees with its total can't loop.
+          const lastPage = Math.max(0, Math.ceil(page.total / this.pageSize()) - 1);
+          if (page.items.length === 0 && page.total > 0 && lastPage < this.pageIndex()) {
+            this.pageIndex.set(lastPage);
             this.load();
             return;
           }
