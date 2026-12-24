@@ -226,10 +226,26 @@ describe('ThoughtsComponent', () => {
 
   it('steps back a page when the current page comes back empty', () => {
     const c = create().componentInstance;
+    service.getPage.mockClear();
+    service.getPage.mockImplementation((q: ThoughtPageQuery) =>
+      of({ items: q.offset < 120 ? [thought('last')] : [], total: 120, tags: [] }),
+    );
+    c.onPage({ pageIndex: 4, pageSize: 50, length: 250 });
+    expect(service.getPage.mock.calls.map(([q]) => q.offset)).toEqual([200, 100]);
+    expect(c.pageIndex()).toBe(2);
+    expect(c.thoughts().map((t) => t.id)).toEqual(['last']);
+  });
+
+  it('stops stepping back when the last page is empty despite a non-zero total', () => {
+    const c = create().componentInstance;
+    service.getPage.mockClear();
     page = { items: [], total: 120, tags: [] };
     c.onPage({ pageIndex: 4, pageSize: 50, length: 250 });
+    expect(service.getPage.mock.calls.map(([q]) => q.offset)).toEqual([200, 100]);
     expect(c.pageIndex()).toBe(2);
-    expect(lastQuery().offset).toBe(100);
+    expect(c.thoughts()).toEqual([]);
+    expect(c.total()).toBe(120);
+    expect(c.loading()).toBe(false);
   });
 
   it('ignores a stale response that arrives after a newer one', () => {
