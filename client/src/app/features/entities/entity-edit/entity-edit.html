@@ -101,7 +101,7 @@
 
         }
 
-        @if (draft()!.type === 'PERSON' && !isNarrator()) {
+        @if (!isNarrator()) {
           <div class="aliases-section" role="group" aria-labelledby="aliases-label">
             <span id="aliases-label" class="aliases-label">Aliases</span>
             @if ((draft()!.aliases ?? []).length > 0) {
@@ -127,9 +127,7 @@
               </button>
             </div>
           </div>
-        }
 
-        @if (!isNarrator()) {
           <mat-form-field appearance="outline">
             <mat-label>Nickname</mat-label>
             <input matInput [ngModel]="draft()!.nickname" (ngModelChange)="update('nickname', $event)" />
