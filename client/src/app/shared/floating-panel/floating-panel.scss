@@ -1,0 +1,101 @@
+/* Floats over the page. Sits below the page's slide-outs (251+), so those
+   still open on top of it. */
+.floating-panel {
+  position: fixed;
+  right: var(--panel-offset);
+  bottom: 0;
+  z-index: 250;
+  display: flex;
+  flex-direction: column;
+  background: var(--mat-sys-surface);
+  color: var(--mat-sys-on-surface);
+}
+
+.resize-handle {
+  position: absolute;
+  touch-action: none;
+  z-index: 1;
+
+  &:hover, .resizing & { background: var(--mat-sys-primary); opacity: 0.5; }
+}
+
+/* This breakpoint must match SIDE_PANEL_MIN_WIDTH. */
+@media (min-width: 1100px) {
+  .floating-panel {
+    top: var(--toolbar-height);
+    width: var(--panel-width);
+    max-width: calc(100vw - 120px);
+    box-shadow: -4px 0 24px rgba(0, 0, 0, 0.22);
+    animation: panel-in-right 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .resize-handle {
+    inset: 0 auto 0 -4px;
+    width: 8px;
+    cursor: col-resize;
+  }
+}
+
+/* The Resource Manager docks at the right edge from this width up. */
+@media (min-width: 1800px) {
+  :host-context(body.resource-manager-docked) .floating-panel {
+    right: calc(var(--ai-panel-width, 700px) + clamp(0px, var(--panel-offset), 100vw - var(--ai-panel-width, 700px) - var(--panel-width) - 120px));
+    max-width: calc(100vw - var(--ai-panel-width, 700px) - 120px);
+  }
+}
+
+@media (max-width: 1099.98px) {
+  .floating-panel {
+    left: 0;
+    right: 0;
+    height: var(--panel-height);
+    max-height: calc(100dvh - var(--toolbar-height) - 60px);
+    box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.22);
+    animation: panel-in-bottom 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .resize-handle {
+    inset: -8px 0 auto;
+    height: 16px;
+    cursor: row-resize;
+
+    /* A grip, since there is no hover on a touch screen to reveal the edge. */
+    &::after {
+      content: '';
+      position: absolute;
+      top: 11px;
+      left: calc(50% - 18px);
+      width: 36px;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--mat-sys-outline);
+    }
+  }
+}
+
+@keyframes panel-in-right { from { transform: translateX(100%); } }
+@keyframes panel-in-bottom { from { transform: translateY(100%); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .floating-panel { animation: none; }
+}
+
+header {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 4px 4px 4px 8px;
+  border-bottom: 1px solid var(--mat-sys-outline-variant);
+}
+
+.header-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+}

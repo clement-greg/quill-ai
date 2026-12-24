@@ -376,7 +376,12 @@
         </div>
       }
     </div>
-    <a mat-icon-button class="rte-popup-edit-btn" [routerLink]="['/entities', hoveredEntity()!.id]" matTooltip="View entity">
+    <button mat-icon-button type="button" class="rte-popup-edit-btn" (click)="openEntityEdit(hoveredEntity()!)"
+      matTooltip="Edit here" [attr.aria-label]="'Edit ' + hoveredEntity()!.name + ' here'">
+      <mat-icon>edit</mat-icon>
+    </button>
+    <a mat-icon-button class="rte-popup-edit-btn" [routerLink]="['/entities', hoveredEntity()!.id]"
+      matTooltip="View entity" aria-label="View entity">
       <mat-icon>open_in_new</mat-icon>
     </a>
   </div>

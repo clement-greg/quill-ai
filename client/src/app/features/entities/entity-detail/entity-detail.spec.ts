@@ -36,7 +36,7 @@ describe('EntityDetailComponent lightbox removal', () => {
     showHiddenPhotos.set(false);
     TestBed.configureTestingModule({
       providers: [
-        { provide: EntityService, useValue: stubService<EntityService>({ removePhoto, setPhotosHidden }) },
+        { provide: EntityService, useValue: stubService<EntityService>({ updated$: new Subject(), removePhoto, setPhotosHidden }) },
         { provide: TimelineEventService, useValue: stubService<TimelineEventService>() },
         { provide: EntityRelationshipService, useValue: stubService<EntityRelationshipService>() },
         { provide: MapService, useValue: stubService<MapService>({ saved: new Subject() }) },
@@ -167,7 +167,7 @@ describe('EntityDetailComponent lightbox keyboard', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [
-        { provide: EntityService, useValue: stubService<EntityService>() },
+        { provide: EntityService, useValue: stubService<EntityService>({ updated$: new Subject() }) },
         { provide: TimelineEventService, useValue: stubService<TimelineEventService>() },
         { provide: EntityRelationshipService, useValue: stubService<EntityRelationshipService>() },
         { provide: MapService, useValue: stubService<MapService>({ saved: new Subject() }) },
@@ -273,7 +273,7 @@ describe('EntityDetailComponent generated media landing', () => {
     getOutstandingJobs = vi.fn().mockReturnValue(of({ jobs: [job] }));
     TestBed.configureTestingModule({
       providers: [
-        { provide: EntityService, useValue: stubService<EntityService>({ getById, getOutstandingJobs }) },
+        { provide: EntityService, useValue: stubService<EntityService>({ updated$: new Subject(), getById, getOutstandingJobs }) },
         { provide: TimelineEventService, useValue: stubService<TimelineEventService>() },
         { provide: EntityRelationshipService, useValue: stubService<EntityRelationshipService>() },
         { provide: MapService, useValue: stubService<MapService>({ saved: new Subject() }) },
@@ -362,7 +362,7 @@ describe('EntityDetailComponent photo folders', () => {
     addPhoto = vi.fn(() => EMPTY);
     TestBed.configureTestingModule({
       providers: [
-        { provide: EntityService, useValue: stubService<EntityService>({ movePhotosToFolder, updatePhotoFolder, addPhoto }) },
+        { provide: EntityService, useValue: stubService<EntityService>({ updated$: new Subject(), movePhotosToFolder, updatePhotoFolder, addPhoto }) },
         { provide: TimelineEventService, useValue: stubService<TimelineEventService>() },
         { provide: EntityRelationshipService, useValue: stubService<EntityRelationshipService>() },
         { provide: MapService, useValue: stubService<MapService>({ saved: new Subject() }) },
@@ -496,7 +496,7 @@ describe('EntityDetailComponent photo folders', () => {
       const created: Entity = { ...withEmpty(), photoFolders: [...withEmpty().photoFolders!, { id: 'new', name: 'New' }] };
       const createPhotoFolder = vi.fn(() => of(created));
       TestBed.overrideProvider(EntityService, {
-        useValue: stubService<EntityService>({ movePhotosToFolder, updatePhotoFolder, addPhoto, createPhotoFolder }),
+        useValue: stubService<EntityService>({ updated$: new Subject(), movePhotosToFolder, updatePhotoFolder, addPhoto, createPhotoFolder }),
       });
       TestBed.overrideProvider(MatDialog, { useValue: { open: () => ({ afterClosed: () => of('New') }) } });
       const cmp = create();
@@ -526,7 +526,7 @@ describe('EntityDetailComponent lightbox crop', () => {
     dialogOpen = vi.fn();
     TestBed.configureTestingModule({
       providers: [
-        { provide: EntityService, useValue: stubService<EntityService>({ saveCroppedPhoto }) },
+        { provide: EntityService, useValue: stubService<EntityService>({ updated$: new Subject(), saveCroppedPhoto }) },
         { provide: TimelineEventService, useValue: stubService<TimelineEventService>() },
         { provide: EntityRelationshipService, useValue: stubService<EntityRelationshipService>() },
         { provide: MapService, useValue: stubService<MapService>({ saved: new Subject() }) },

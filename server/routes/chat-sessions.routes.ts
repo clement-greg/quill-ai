@@ -2294,6 +2294,41 @@ function getShowMapTool(req: Request, currentSeriesId?: string): ChatTool {
   };
 }
 
+/** Opens an existing entity's form in the panel beside the author's page. */
+function getEditEntityTool(req: Request): ChatTool {
+  return {
+    definition: {
+      type: 'function',
+      function: {
+        name: 'edit_entity',
+        description:
+          'Open the edit form for one of the user\'s existing entities (a person, place, or thing) in a panel ' +
+          'beside the page they are working on. Use this when the user asks to edit, update, change, or fix an ' +
+          'entity or its details (e.g. "edit Dale", "let me change Dale\'s nickname", "open the form for the ' +
+          'lighthouse"). It only opens the form: the user makes and saves the changes, so never say a change ' +
+          'was made. Use navigate instead when they want to go to the entity\'s page, and propose_entity when ' +
+          'the entity does not exist yet. Once it is open, confirm in one short sentence.',
+        parameters: {
+          type: 'object',
+          properties: { name: { type: 'string', description: 'The entity name the user referred to.' } },
+          required: ['name'],
+        },
+      },
+    },
+    execute: async args => {
+      const name = String(args['name'] ?? '').trim();
+      const match = name ? await resolveEntityByName(name, req) : null;
+      if (!match) {
+        return { toolResult: { opened: false, message: `No entity matching "${name}" was found. Ask the user which one they meant.` } };
+      }
+      return {
+        toolResult: { opened: true, id: match.id, name: match.title },
+        sse: { editEntity: { id: match.id } },
+      };
+    },
+  };
+}
+
 /** Tools available to the quick-chat (cross-series) assistant. */
 function quickChatTools(
   req: Request,
@@ -2463,6 +2498,7 @@ function quickChatTools(
       },
     },
     show_map: getShowMapTool(req, currentSeriesId),
+    edit_entity: getEditEntityTool(req),
     add_book_note: {
       successLottie: 'https://lottie.host/883c202e-9be4-4254-9dba-3fdc86a4ac69/7iuM3NQkyu.json',
       definition: {
@@ -2823,6 +2859,7 @@ function seriesChatTools(req: Request, scope: { seriesId?: string }, citations: 
     find_thoughts: getFindThoughtsTool(req),
     search_chapter_text: getSearchChapterTextTool(scope, citations, req),
     show_map: getShowMapTool(req, scope.seriesId),
+    edit_entity: getEditEntityTool(req),
     ...taskChatTools(req, { seriesId: scope.seriesId }),
   };
 }

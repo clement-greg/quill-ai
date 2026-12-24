@@ -1,6 +1,6 @@
-<app-slide-out-panel-container [showRightPanel]="!!editingEntity() || showAiStats()"
+<app-slide-out-panel-container [showRightPanel]="showAiStats()"
   (showRightPanelChange)="onRightPanelChange($event)"
-  [rightPanelWidth]="showAiStats() ? 520 : 450">
+  [rightPanelWidth]="520">
 
   <div main-content>
     <div class="page">
@@ -650,19 +650,8 @@
     </div>
   </div>
 
-  <!-- Entity edit / AI stats slide-out panel -->
+  <!-- AI stats slide-out panel -->
   <div right-panel>
-    @if (editingEntity()) {
-      <div class="entity-edit-panel">
-        <app-entity-edit
-          [entity]="editingEntity()!"
-          [isNew]="false"
-          (save)="saveEntityEdit($event)"
-          (photoSaved)="onEntityPhotoSaved($event)"
-          (cancel)="cancelEntityEdit()"
-          (archive)="archiveEntityEdit($event)" />
-      </div>
-    }
     @if (showAiStats() && chapter()) {
       <app-ai-stats [chapters]="[chapter()!]" [loading]="false" [entities]="entities()" />
     }

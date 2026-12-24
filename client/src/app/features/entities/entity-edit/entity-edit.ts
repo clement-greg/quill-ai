@@ -24,6 +24,15 @@ import { ReadAloudService } from '@app/core/read-aloud/read-aloud.service';
 import { displayName } from '@app/shared/voice-gallery/voice-filter';
 import { VOICE_RATES, voiceRateOf } from '@shared/models/dialogue.model';
 
+/** Whether two drafts would save the same; a cleared field counts as an unset one. */
+function sameFields(a: Entity | null, b: Entity | null): boolean {
+  const text = (e: Entity | null, key: string) => {
+    const value = e?.[key as keyof Entity];
+    return value === '' ? undefined : JSON.stringify(value);
+  };
+  return Object.keys({ ...a, ...b }).every(key => text(a, key) === text(b, key));
+}
+
 @Component({
   selector: 'app-entity-edit',
   imports: [
@@ -83,6 +92,10 @@ export class EntityEditComponent {
   });
 
   draft = signal<Entity | null>(null);
+  /** The draft as it stood when last loaded or saved. */
+  private readonly baseline = signal<Entity | null>(null);
+  /** True while the draft has edits that haven't been saved. */
+  readonly dirty = computed(() => !sameFields(this.draft(), this.baseline()));
   /** The full name the draft's first and last name were last matched to. */
   private splitName = '';
   aliasInput = signal('');
@@ -122,6 +135,7 @@ export class EntityEditComponent {
       }
       this.splitName = e.name;
       this.draft.set(draft);
+      this.baseline.set(draft);
       this.thumbnailPreview.set(this.proxyUrl(e.thumbnailUrl));
     });
   }
@@ -256,7 +270,10 @@ export class EntityEditComponent {
     const id = this.entity().id;
     if (this.isNew() || !id) return;
     this.entityService.setProfilePhoto(id, url, thumbnailUrl).subscribe({
-      next: saved => this.photoSaved.emit(saved),
+      next: saved => {
+        this.baseline.update(b => (b ? { ...b, thumbnailUrl, originalUrl: url } : b));
+        this.photoSaved.emit(saved);
+      },
       // The photo stays in the draft, so Save still applies it.
       error: () => undefined,
     });

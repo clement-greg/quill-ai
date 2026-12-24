@@ -9,7 +9,9 @@ import { EditorReviewService } from '@app/features/chapters/editor-review.servic
 import { AuthFetchService } from '@app/core/services/auth-fetch.service';
 import { SeriesContextService } from '@app/core/services/series-context.service';
 import { UserSettingsService } from '@app/core/services/user-settings.service';
-import { MapPanelService, SIDE_PANEL_MIN_WIDTH } from '@app/features/maps/map-panel.service';
+import { EntityQuickEditService } from '@app/features/entities/entity-quick-edit/entity-quick-edit.service';
+import { MapPanelService } from '@app/features/maps/map-panel.service';
+import { SIDE_PANEL_MIN_WIDTH } from '@app/shared/floating-panel/floating-panel';
 import { ReadAloudService } from '@app/core/read-aloud/read-aloud.service';
 
 /** Remembers the last active session so a page refresh reopens it. */
@@ -33,6 +35,7 @@ export class QuickChatService {
   private readonly userSettings = inject(UserSettingsService);
   private readonly readAloud = inject(ReadAloudService);
   private readonly mapPanel = inject(MapPanelService);
+  private readonly entityQuickEdit = inject(EntityQuickEditService);
 
   /** Emits the message index when the assistant drafts a new entity, so the
    *  panel can open the entity form for the author to review and save. */
@@ -234,6 +237,7 @@ export class QuickChatService {
               runEditor?: boolean;
               map?: MapPreview;
               openMapPanel?: boolean;
+              editEntity?: { id: string };
               generatingImage?: boolean;
               image?: { url: string; thumbnailUrl: string; prompt?: string };
               imageError?: boolean;
@@ -274,9 +278,12 @@ export class QuickChatService {
               // page, and leave a clickable thumbnail in the conversation.
               this.addMapToLastAssistantMessage(parsed.map);
               const { id, seriesId } = parsed.map;
-              if (seriesId) this.revealMapPanel(() => this.mapPanel.show({ id, seriesId }));
+              if (seriesId) this.revealPanel(() => this.mapPanel.show({ id, seriesId }));
             } else if (parsed.openMapPanel) {
-              this.revealMapPanel(() => this.mapPanel.open());
+              this.revealPanel(() => this.mapPanel.open());
+            } else if (parsed.editEntity) {
+              const { id } = parsed.editEntity;
+              this.revealPanel(() => this.entityQuickEdit.edit(id));
             } else if (parsed.generatingImage) {
               this.setLastAssistantGenerating(true);
             } else if (parsed.image) {
@@ -601,8 +608,8 @@ export class QuickChatService {
     });
   }
 
-  /** Opens the map panel, tucking the chat away where it would cover the map. */
-  private revealMapPanel(open: () => void): void {
+  /** Opens a side panel, tucking the chat away where it would cover it. */
+  private revealPanel(open: () => void): void {
     open();
     if (window.innerWidth < SIDE_PANEL_MIN_WIDTH) this.minimize();
   }
