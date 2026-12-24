@@ -112,6 +112,14 @@ final class VoiceTextTests: XCTestCase {
         XCTAssertNil(VoiceCommand("Add a note to pause the subplot"))
     }
 
+    @MainActor
+    func testEchoCancellationStaysOffForBluetooth() {
+        XCTAssertTrue(AudioSession.cancelsEcho(playingTo: [.builtInSpeaker]))
+        XCTAssertTrue(AudioSession.cancelsEcho(playingTo: [.carAudio]))
+        XCTAssertFalse(AudioSession.cancelsEcho(playingTo: [.bluetoothA2DP]))
+        XCTAssertFalse(AudioSession.cancelsEcho(playingTo: [.bluetoothLE]))
+    }
+
     func testChimeIsPlayable() throws {
         XCTAssertGreaterThan(try AVAudioPlayer(data: VoiceSpeaker.tone([440, 880])).duration, 0.2)
     }

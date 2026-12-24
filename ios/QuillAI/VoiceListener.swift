@@ -129,6 +129,8 @@ final class VoiceListener: NSObject, VoiceListening {
     private var interrupted = false
     private var upkeep: Task<Void, Never>?
     private var tapped = false
+    /// The engine was started with echo cancellation, which keeps Bluetooth from being used.
+    private var cancellingEcho = false
     /// Tries at taking the microphone back since it was interrupted. After a few,
     /// wait for iOS to say it's free or for the app to be opened: each try
     /// briefly disturbs a book being read.
@@ -152,6 +154,7 @@ final class VoiceListener: NSObject, VoiceListening {
         center.addObserver(self, selector: #selector(audioInterrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         center.addObserver(self, selector: #selector(audioReset), name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
         center.addObserver(self, selector: #selector(engineChanged(_:)), name: .AVAudioEngineConfigurationChange, object: nil)
+        center.addObserver(self, selector: #selector(routeChanged(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(appActive), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
@@ -219,7 +222,8 @@ final class VoiceListener: NSObject, VoiceListening {
             try AudioSession.activate()
             // A new engine picks up the current microphone's format; an old one can keep the last one's.
             engine = AVAudioEngine()
-            cancelEcho()
+            cancellingEcho = AudioSession.cancelsEcho
+            if cancellingEcho { cancelEcho() }
             guard engine.inputNode.outputFormat(forBus: 0).sampleRate > 0 else { throw VoiceError.unavailable }
             feed.forgetRecent()
             feed.installTap(on: engine.inputNode)
@@ -252,6 +256,9 @@ final class VoiceListener: NSObject, VoiceListening {
         if tapped { engine.inputNode.removeTap(onBus: 0) }
         tapped = false
         engine.stop()
+        // Lets go of echo cancellation, so the sound can move to Bluetooth.
+        engine = AVAudioEngine()
+        cancellingEcho = false
     }
 
     // MARK: Recognition
@@ -394,6 +401,24 @@ final class VoiceListener: NSObject, VoiceListening {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 guard self.wanted, !self.interrupted, changed === self.engine, !self.engine.isRunning else { return }
+                self.transcript.commit()
+                self.recover()
+            }
+        }
+    }
+
+    /// Earbuds connected or disconnected: start again with or without echo
+    /// cancellation. While it's on, iOS may not switch to new earbuds by itself,
+    /// so a new device is always worth a try.
+    @objc nonisolated private func routeChanged(_ note: Notification) {
+        let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+        let connected = raw.flatMap(AVAudioSession.RouteChangeReason.init) == .newDeviceAvailable
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                // (If the engine has stopped, `engineChanged` or `keepUp` restarts it.)
+                guard self.wanted, !self.interrupted, self.engine.isRunning,
+                      self.cancellingEcho != AudioSession.cancelsEcho || (connected && self.cancellingEcho) else { return }
+                log.info("Audio output changed")
                 self.transcript.commit()
                 self.recover()
             }
