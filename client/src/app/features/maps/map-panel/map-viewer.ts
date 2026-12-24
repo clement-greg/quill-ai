@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, linkedSignal, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, model, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { FIT_VIEW, MapView, panBy, zoomAt } from './map-view';
@@ -71,8 +71,7 @@ export class MapViewerComponent {
   readonly src = input.required<string>();
   readonly alt = input.required<string>();
 
-  /** Goes back to the whole map whenever a different one is shown. */
-  readonly view = linkedSignal<string, MapView>({ source: this.src, computation: () => FIT_VIEW });
+  readonly view = model<MapView>(FIT_VIEW);
   readonly dragging = signal(false);
   readonly transform = computed(() => {
     const { scale, x, y } = this.view();

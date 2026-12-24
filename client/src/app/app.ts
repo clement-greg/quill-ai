@@ -106,10 +106,8 @@ export class App implements OnInit, OnDestroy {
 
   readonly mapPanelVisible = computed(() => this.mapPanel.isOpen() && !!this.auth.currentUser() && !this.isUnthemed());
 
-  /** Drives the --map-dock-* variables in styles.css, which make room for the map panel. */
-  private mapPanelEffect = effect(() => {
-    document.documentElement.style.setProperty('--map-panel-width', this.mapPanel.width() + 'px');
-    document.body.classList.toggle('map-panel-open', this.mapPanelVisible());
+  /** Lets the map panel sit beside the Resource Manager where that docks. */
+  private resourceManagerDockedEffect = effect(() => {
     document.body.classList.toggle('resource-manager-docked', this.aiAssistant.isOpen());
   });
 

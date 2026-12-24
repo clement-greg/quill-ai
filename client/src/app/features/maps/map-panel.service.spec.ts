@@ -52,11 +52,41 @@ describe('MapPanelService', () => {
     expect(service.selected()?.id).toBe('z');
   });
 
-  it('follows the series in view while open', () => {
+  it('follows the series in view while on screen', () => {
     service.open();
-    currentSeriesId.set('s2');
-    TestBed.tick();
+    service.follow('s2');
     expect(service.maps().map(m => m.id)).toEqual(['y', 'z']);
+  });
+
+  it('stays on a map shown from another series until the series in view changes', () => {
+    service.show({ id: 'z', seriesId: 's2' });
+    service.follow('s1');
+    expect(service.selected()?.id).toBe('z');
+  });
+
+  it('comes back the way it was left', () => {
+    service.open();
+    service.select('b');
+    service.setView({ scale: 2, x: -0.5, y: -0.25 });
+    service.setWidth(900);
+    service.setHeight(300);
+    TestBed.tick();
+
+    const next = TestBed.runInInjectionContext(() => new MapPanelService());
+    next.follow('s1');
+    expect(next.isOpen()).toBe(true);
+    expect([next.width(), next.height()]).toEqual([900, 300]);
+    expect(next.selected()?.id).toBe('b');
+    expect(next.view()).toEqual({ scale: 2, x: -0.5, y: -0.25 });
+  });
+
+  it('keeps a separate zoom for each map', () => {
+    service.open();
+    service.setView({ scale: 3, x: -1, y: -1 });
+    service.select('b');
+    expect(service.view().scale).toBe(1);
+    service.select('a');
+    expect(service.view().scale).toBe(3);
   });
 
   it('picks up a map saved elsewhere', () => {

@@ -2391,24 +2391,6 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     writeSidebarCollapsed(localStorage, collapsed);
   }
 
-  /** Page text, its left margin and the minimap: what must stay visible in each mode. */
-  private static readonly BOOK_TEXT_WIDTH = 860;
-  private static readonly CHAPTER_TEXT_WIDTH = 560;
-
-  /**
-   * Beside a docked map there may not be room for the side panel as well as the
-   * text; the side panel gives way until the map closes. The saved preference is
-   * left alone, and the author can still bring the panel back.
-   */
-  private readonly yieldSidebarToMap = effect(() => {
-    const dockWidth = this.mapPanel.dockWidth();
-    const textWidth = this.bookMode() ? ChapterEditComponent.BOOK_TEXT_WIDTH : ChapterEditComponent.CHAPTER_TEXT_WIDTH;
-    untracked(() => {
-      if (!dockWidth) this.loadSidebarCollapsed();
-      else if (window.innerWidth - dockWidth - this.sidebarWidth() < textWidth) this.sidebarCollapsed.set(true);
-    });
-  });
-
   private loadSidebarCollapsed(): void {
     this.sidebarCollapsed.set(readSidebarCollapsed(localStorage));
   }
