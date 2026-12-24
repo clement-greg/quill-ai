@@ -36,16 +36,16 @@ async function* textStream(text: string) {
   yield { type: 'response.completed', response: { output: [{ type: 'message' }] } };
 }
 
-async function* toolCallStream(args: Record<string, unknown>) {
+async function* toolCallStream(args: Record<string, unknown>, tool: string) {
   yield {
     type: 'response.completed',
-    response: { output: [{ type: 'function_call', call_id: 'c1', name: 'edit_entity', arguments: JSON.stringify(args) }] },
+    response: { output: [{ type: 'function_call', call_id: 'c1', name: tool, arguments: JSON.stringify(args) }] },
   };
 }
 
-/** Has the model call edit_entity; returns the streamed events and what the model was told. */
-async function editEntity(name: string) {
-  create.mockResolvedValueOnce(toolCallStream({ name })).mockResolvedValueOnce(textStream('It is open.'));
+/** Has the model call edit_entity, or another tool; returns the streamed events and what the model was told. */
+async function editEntity(name: string, tool = 'edit_entity') {
+  create.mockResolvedValueOnce(toolCallStream({ name }, tool)).mockResolvedValueOnce(textStream('It is open.'));
   const res = await request(app)
     .post('/api/chat-sessions/quick-chat')
     .set('x-test-user', USER_A)
@@ -78,5 +78,16 @@ describe('edit_entity', () => {
     const { events, toolResult } = await editEntity('Laura');
     expect(events.some(e => e['editEntity'])).toBe(false);
     expect(toolResult.opened).toBe(false);
+  });
+
+  it('tells the model to open the form rather than leave the page', async () => {
+    await editEntity('coop');
+    const [system] = create.mock.calls[0][0].input as { role: string; content: string }[];
+    expect(system!.content).toContain('EDITING ENTITIES');
+  });
+
+  it('is suggested when the model took the name for a chapter', async () => {
+    const { toolResult } = await editEntity('Dale Cooper', 'edit_chapter');
+    expect(toolResult).toMatchObject({ started: false, message: expect.stringContaining('call edit_entity') });
   });
 });
