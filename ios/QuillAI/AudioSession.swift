@@ -30,6 +30,17 @@ enum AudioSession {
         return options
     }
 
+    /// Echo cancellation runs the microphone and speaker as one voice-call unit,
+    /// which can't play to high-quality Bluetooth: iOS would move everything to
+    /// the phone's own speaker. So earbuds go without it (they barely echo anyway).
+    static var cancelsEcho: Bool {
+        cancelsEcho(playingTo: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType))
+    }
+
+    static func cancelsEcho(playingTo outputs: [AVAudioSession.Port]) -> Bool {
+        !outputs.contains(.bluetoothA2DP) && !outputs.contains(.bluetoothLE)
+    }
+
     static func activate() throws {
         let session = AVAudioSession.sharedInstance()
         let setup = microphone
