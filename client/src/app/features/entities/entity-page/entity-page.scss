@@ -425,6 +425,13 @@
   opacity: 0.7;
 }
 
+// Same backdrop as the collage, so a search with no matches doesn't flash white.
+.empty-state--collage {
+  box-sizing: border-box;
+  background: #000;
+  color: rgba(255, 255, 255, 0.8);
+}
+
 // ── Panel toggle button ───────────────────────────────────
 .panel-toggle-btn {
   position: absolute;
@@ -434,6 +441,61 @@
   background: color-mix(in srgb, var(--mat-sys-surface-container) 90%, transparent);
   backdrop-filter: blur(4px);
   border-radius: 8px;
+}
+
+// ── Type-to-search box ────────────────────────────────────
+.entity-search {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  // Above hovered collage tiles (z-index 50).
+  z-index: 60;
+  width: min(420px, calc(100% - 128px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 16px;
+  box-sizing: border-box;
+  border-radius: 28px;
+  color: var(--mat-sys-on-surface);
+  background: var(--mat-sys-surface-container-high);
+  border: 1px solid var(--mat-sys-outline-variant);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+
+  &:focus-within {
+    border-color: var(--mat-sys-primary);
+  }
+}
+
+.entity-search-icon {
+  flex-shrink: 0;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.entity-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 1rem;
+}
+
+// From this width up the map panel floats over the page's right side (see
+// map-panel.scss), so centre the box in what it leaves visible.
+@media (min-width: 1100px) {
+  .entity-search {
+    left: calc((100% - var(--map-cover, 0px)) / 2);
+    width: clamp(200px, calc(100% - var(--map-cover, 0px) - 128px), 420px);
+  }
+}
+
+// Keep the first row of results clear of the floating box.
+.entities-page--search app-entity-collage {
+  padding-top: 72px;
 }
 
 // ── Mobile ────────────────────────────────────────────────
@@ -489,6 +551,14 @@
       flex: 1;
       border-bottom: none;
     }
+  }
+
+  .entity-search {
+    width: calc(100% - 24px);
+  }
+
+  .entities-page--search .entity-list-panel {
+    padding-top: 72px;
   }
 
   // On mobile the panel is always visible and the toggle button is not needed.

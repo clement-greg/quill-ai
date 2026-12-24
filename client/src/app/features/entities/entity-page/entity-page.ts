@@ -5,8 +5,10 @@ import {
   computed,
   effect,
   afterEveryRender,
+  afterNextRender,
   ChangeDetectionStrategy,
   ElementRef,
+  Injector,
   OnInit,
   OnDestroy,
   ViewChild,
@@ -18,6 +20,7 @@ import { forkJoin, from } from 'rxjs';
 import { concatMap, switchMap } from 'rxjs/operators';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -29,6 +32,7 @@ import { EntityPanelService } from '../entity-panel.service';
 import { EntityService } from '../entity.service';
 import { SeriesContextService } from '@app/core/services/series-context.service';
 import { HeaderService } from '@app/core/services/header.service';
+import { MapPanelService } from '@app/features/maps/map-panel.service';
 import { galleryMediaFrom } from '@app/core/utils/gallery-media';
 import { EntityDetailComponent } from '../entity-detail/entity-detail';
 import { EntityEditComponent } from '../entity-edit/entity-edit';
@@ -53,6 +57,9 @@ import { EntityCollageComponent } from './entity-collage';
   ],
   templateUrl: './entity-page.html',
   styleUrl: './entity-page.scss',
+  host: {
+    '(document:keydown)': 'onDocumentKeyDown($event)',
+  },
 })
 export class EntityPageComponent implements OnInit, OnDestroy {
   protected panel = inject(EntityPanelService);
@@ -61,6 +68,10 @@ export class EntityPageComponent implements OnInit, OnDestroy {
   private headerService = inject(HeaderService);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
+  private dialog = inject(MatDialog);
+  protected mapPanel = inject(MapPanelService);
+  private injector = inject(Injector);
+  @ViewChild('searchInput') private searchInputRef?: ElementRef<HTMLInputElement>;
   @ViewChild('entityListPanel') private entityListPanelRef?: ElementRef<HTMLElement>;
   private lastScrolledEntityId = '';
 
@@ -90,6 +101,31 @@ export class EntityPageComponent implements OnInit, OnDestroy {
     const list = this.panel.entityList();
     return narrator ? [narrator, ...list] : list;
   });
+
+  // ── Type-to-search ──
+  // The box has no button: it appears when the user starts typing while browsing.
+  searchOpen = signal(false);
+  searchQuery = signal('');
+  private searchTerm = computed(() =>
+    this.isBrowsing() && this.searchOpen() ? this.searchQuery().trim().toLowerCase() : ''
+  );
+  isSearching = computed(() => this.searchTerm().length > 0);
+
+  visibleNarrator = computed(() => {
+    const narrator = this.panel.narrator();
+    return narrator && this.matchesSearch(narrator) ? narrator : null;
+  });
+  visibleEntities = computed(() => this.panel.entityList().filter(e => this.matchesSearch(e)));
+  visibleGroups = computed(() =>
+    this.panel.entityGroups()
+      .map(g => ({ ...g, entities: g.entities.filter(e => this.matchesSearch(e)) }))
+      .filter(g => g.entities.length > 0)
+  );
+  visibleCollageEntities = computed(() => this.collageEntities().filter(e => this.matchesSearch(e)));
+  /** Everything the search currently matches in the view being browsed. */
+  searchResults = computed(() =>
+    this.panel.showingArchived() ? this.visibleEntities() : this.visibleCollageEntities()
+  );
 
   constructor() {
     effect(() => {
@@ -152,7 +188,54 @@ export class EntityPageComponent implements OnInit, OnDestroy {
     }
   }
 
+  onDocumentKeyDown(event: KeyboardEvent): void {
+    if (!this.isBrowsing() || event.defaultPrevented || event.isComposing) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    // Leave typing alone when it belongs to a field, a dropdown or a dialog.
+    if (this.dialog.openDialogs.length > 0) return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="listbox"], [role="menu"]')) return;
+
+    if (event.key === 'Escape') {
+      if (this.searchOpen()) this.closeSearch();
+      return;
+    }
+    // Printable characters only. A leading space scrolls or presses a button.
+    if (event.key.length !== 1 || (event.key === ' ' && !this.searchOpen())) return;
+
+    event.preventDefault();
+    this.searchQuery.update(q => q + event.key);
+    this.searchOpen.set(true);
+    afterNextRender(() => this.searchInputRef?.nativeElement.focus(), { injector: this.injector });
+  }
+
+  /** Enter opens the entity once the search has narrowed to exactly one. */
+  onSearchEnter(): void {
+    const results = this.searchResults();
+    if (this.isSearching() && results.length === 1) this.selectEntity(results[0].id);
+  }
+
+  onSearchBlur(): void {
+    if (!this.searchQuery().trim()) this.closeSearch();
+  }
+
+  closeSearch(): void {
+    this.searchOpen.set(false);
+    this.searchQuery.set('');
+    // Let go of the keyboard now rather than when the box is removed on the next
+    // render, so anything typed in between starts a new search.
+    this.searchInputRef?.nativeElement.blur();
+  }
+
+  private matchesSearch(entity: Entity): boolean {
+    const term = this.searchTerm();
+    if (!term) return true;
+    const names = [entity.isNarrator ? 'Narrator' : entity.name, entity.nickname, ...(entity.aliases ?? [])];
+    return names.some(n => n?.toLowerCase().includes(term));
+  }
+
   changeSeries(seriesId: string): void {
+    this.closeSearch();
     this.panel.selectSeries(seriesId);
     this.seriesContext.set(seriesId);
   }
@@ -173,6 +256,7 @@ export class EntityPageComponent implements OnInit, OnDestroy {
     const seriesId = this.panel.seriesId();
     if (!seriesId) return;
     const entity: Entity = { id: uuidv4(), name: '', type: 'PERSON', seriesId };
+    this.closeSearch();
     this.isNewEntity.set(true);
     this.editingEntity.set(entity);
     this.isEditMode.set(true);
