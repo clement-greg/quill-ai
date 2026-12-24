@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.json",
+  "exclude": ["node_modules", "client"],
   "compilerOptions": {
     "types": ["jest", "node"]
   }
