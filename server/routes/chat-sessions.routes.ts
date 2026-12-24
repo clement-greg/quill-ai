@@ -223,6 +223,15 @@ const ENTITY_CREATION_GUIDANCE =
   'successful call, tell the author in one short sentence that the form is open for them to review and save; ' +
   'never say the entity has been created or saved.';
 
+// Appended whenever the edit_entity tool is available (quick chat).
+const ENTITY_EDITING_GUIDANCE =
+  '\n\nEDITING ENTITIES: When the author wants to edit, update, or change an existing character, place, or ' +
+  'thing, or asks for its form or the entity editor, call edit_entity. It opens the form beside the page they ' +
+  'are on; navigate would take them away from their work. If they do not name the entity ("edit it", "open the ' +
+  'entity editor", "edit it inline"), use the one most recently discussed. This holds even if you answered an ' +
+  'earlier request by opening the entity\'s page: "inline" or "here" means they want the form, not a change ' +
+  'to the chapter\'s text.';
+
 // Appended whenever the search_chapter_text tool is available (always, alongside research_entity).
 const SEARCH_CHAPTER_TEXT_GUIDANCE =
   '\n\nSEARCHING THE PROSE: Most of what the author asks about lives in the chapter prose, not in the ' +
@@ -2480,6 +2489,16 @@ function quickChatTools(
         const name = String(args['name'] ?? '').trim();
         const chapter = name ? await resolveByTitle('chapter', name, req) : null;
         if (!chapter) {
+          // "Edit Pyrite Peak" doesn't say what it names, so the model may guess wrong.
+          const entity = name ? await resolveEntityByName(name, req) : null;
+          if (entity) {
+            return {
+              toolResult: {
+                started: false,
+                message: `"${name}" is not a chapter, but "${entity.title}" is an entity. If that is what the user meant, call edit_entity now.`,
+              },
+            };
+          }
           const availableChapters = (await listChapters(req)).map(c => c.title);
           return {
             toolResult: {
@@ -3456,7 +3475,7 @@ router.post('/quick-chat', async (req: Request, res: Response) => {
   const guidance =
     IMAGE_TOOL_GUIDANCE + ENTITY_RESEARCH_GUIDANCE + ENTITY_DESCRIPTION_GUIDANCE + SEARCH_CHAPTER_TEXT_GUIDANCE + SAVE_THOUGHT_GUIDANCE + FIND_THOUGHTS_GUIDANCE +
     taskGuidance(req) + playheadGuidance(playhead) +
-    ENTITY_CREATION_GUIDANCE + chatImagesGuidance(chatImages) +
+    ENTITY_CREATION_GUIDANCE + ENTITY_EDITING_GUIDANCE + chatImagesGuidance(chatImages) +
     (chapterContext?.chapterId ? LINK_REFERENCES_GUIDANCE + SMART_EDIT_GUIDANCE : '');
   await streamChatResponse(res, systemPrompt + guidance, modelMessages, citations, tools, await chatModelFor(req.user, req.body.model));
 });
