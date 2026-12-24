@@ -6,6 +6,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { OutlineItem } from '@shared/models/chapter.model';
 import { Entity } from '@shared/models/entity.model';
+import { wordStartBefore } from '@app/shared/word-at-cursor';
 
 interface AcItem {
   entity: Entity;
@@ -235,8 +236,7 @@ export class ChapterOutlineComponent {
   private getWordAtCursor(input: HTMLTextAreaElement): { word: string; start: number } | null {
     const text = input.value;
     const pos = input.selectionStart ?? text.length;
-    let start = pos;
-    while (start > 0 && !/\s/.test(text[start - 1])) start--;
+    const start = wordStartBefore(text, pos);
     const word = text.substring(start, pos);
     if (!word || word.length < 2) return null;
     return { word, start };

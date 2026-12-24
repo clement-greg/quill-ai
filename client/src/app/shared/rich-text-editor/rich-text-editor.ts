@@ -24,6 +24,7 @@ import {
 } from './minimap-overlays';
 import { UserSettingsService } from '@app/core/services/user-settings.service';
 import { disableSpellcheckOnEntityReferences } from '@app/shared/entity-references';
+import { wordStartBefore } from '@app/shared/word-at-cursor';
 import { AI_BLOCK_SELECTOR, clearAiMarkOnEmptyBlocks } from './ai-authorship';
 import { entityReferenceBeforeCaret, placeCaret, restoreCursor, saveCursor, textCaretAfter, textCaretBefore } from './cursor-anchor';
 import { cleanEditorHtml } from './editor-html-clean';
@@ -3211,8 +3212,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     if (container.nodeType !== Node.TEXT_NODE) return null;
     const text = container.textContent ?? '';
     const offset = range.startOffset;
-    let start = offset;
-    while (start > 0 && !/[\s\n]/.test(text[start - 1])) start--;
+    const start = wordStartBefore(text, offset);
     const word = text.substring(start, offset);
     if (!word) return null;
     const wordRange = range.cloneRange();

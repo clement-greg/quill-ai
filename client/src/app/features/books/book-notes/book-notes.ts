@@ -14,6 +14,7 @@ import { Entity, EntityReference } from '@shared/models/entity.model';
 import { resolveEntityNames, syncEntityReferences } from '@shared/models/entity-names';
 import { EntityService } from '@app/features/entities/entity.service';
 import { disableSpellcheckOnEntityReferences } from '@app/shared/entity-references';
+import { wordStartBefore } from '@app/shared/word-at-cursor';
 import { v4 as uuidv4 } from 'uuid';
 
 @Component({
@@ -587,8 +588,7 @@ export class BookNotesComponent implements OnInit, OnDestroy {
     if (container.nodeType !== Node.TEXT_NODE) return null;
     const text = container.textContent ?? '';
     const offset = range.startOffset;
-    let start = offset;
-    while (start > 0 && !/[\s\n]/.test(text[start - 1])) start--;
+    const start = wordStartBefore(text, offset);
     const word = text.substring(start, offset);
     if (!word) return null;
     const wordRange = range.cloneRange();
