@@ -19,11 +19,13 @@ import { BreadcrumbDropdownComponent } from '@app/shared/breadcrumb-dropdown/bre
 import { AppExplorerComponent } from '@app/shared/app-explorer/app-explorer';
 import { QuickChatComponent } from '@app/features/ai/quick-chat/quick-chat';
 import { QuickChatService } from '@app/features/ai/quick-chat.service';
+import { MapPanelComponent } from '@app/features/maps/map-panel/map-panel';
+import { MapPanelService } from '@app/features/maps/map-panel.service';
 import { UnsavedDraftsMenuComponent } from '@app/shared/unsaved-drafts-menu/unsaved-drafts-menu';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, MatToolbarModule, MatButtonModule, MatIconModule, AiAssistantComponent, BreadcrumbDropdownComponent, AppExplorerComponent, QuickChatComponent, UnsavedDraftsMenuComponent, ReadAloudPlayerComponent],
+  imports: [RouterOutlet, RouterLink, MatToolbarModule, MatButtonModule, MatIconModule, AiAssistantComponent, BreadcrumbDropdownComponent, AppExplorerComponent, QuickChatComponent, UnsavedDraftsMenuComponent, ReadAloudPlayerComponent, MapPanelComponent],
   templateUrl: './app.html',
   styleUrl: './app.scss',
   host: {
@@ -37,6 +39,7 @@ export class App implements OnInit, OnDestroy {
   aiAssistant = inject(AiAssistantService);
   explorer = inject(ExplorerService);
   readonly voiceMode = inject(VoiceModeService);
+  readonly mapPanel = inject(MapPanelService);
   private router = inject(Router);
   private quickChat = inject(QuickChatService);
   settings = inject(UserSettingsService);
@@ -99,6 +102,15 @@ export class App implements OnInit, OnDestroy {
   isUnthemed = computed(() => {
     const url = this.currentUrl() ?? '';
     return url === '/home' || url.startsWith('/login');
+  });
+
+  readonly mapPanelVisible = computed(() => this.mapPanel.isOpen() && !!this.auth.currentUser() && !this.isUnthemed());
+
+  /** Drives the --map-dock-* variables in styles.css, which make room for the map panel. */
+  private mapPanelEffect = effect(() => {
+    document.documentElement.style.setProperty('--map-panel-width', this.mapPanel.width() + 'px');
+    document.body.classList.toggle('map-panel-open', this.mapPanelVisible());
+    document.body.classList.toggle('resource-manager-docked', this.aiAssistant.isOpen());
   });
 
   private darkModeEffect = effect(() => {

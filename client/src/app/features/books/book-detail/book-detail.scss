@@ -292,7 +292,7 @@
   position: sticky;
   top: 16px;
   /* Height is set from code to reach the bottom of the window. */
-  height: calc(100dvh - var(--toolbar-height, 64px) - 32px);
+  height: calc(100dvh - var(--toolbar-height, 64px) - var(--map-dock-height) - 32px);
   display: flex;
   flex-direction: column;
   margin-top: 8px;

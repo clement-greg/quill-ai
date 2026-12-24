@@ -1,0 +1,99 @@
+/* The page shrinks to make room, so this never covers it; the low z-index lets
+   the page's own slide-outs (entity form, mobile sidebar) open over the map. */
+.map-panel {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--mat-sys-surface);
+  color: var(--mat-sys-on-surface);
+}
+
+@media (min-width: 1100px) {
+  .map-panel {
+    top: var(--toolbar-height);
+    width: var(--map-dock-width);
+    border-left: 1px solid var(--mat-sys-outline-variant);
+    animation: map-in-right 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+
+/* The Resource Manager docks at the right edge from this width up. */
+@media (min-width: 1800px) {
+  :host-context(body.resource-manager-docked) .map-panel {
+    right: var(--ai-panel-width, 700px);
+  }
+}
+
+@media (max-width: 1099.98px) {
+  .map-panel {
+    left: 0;
+    height: var(--map-dock-height);
+    border-top: 1px solid var(--mat-sys-outline-variant);
+    animation: map-in-bottom 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .resize-handle { display: none; }
+}
+
+@keyframes map-in-right { from { transform: translateX(100%); } }
+@keyframes map-in-bottom { from { transform: translateY(100%); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .map-panel { animation: none; }
+}
+
+.resize-handle {
+  position: absolute;
+  inset: 0 auto 0 -3px;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 1;
+
+  &:hover, .resizing & { background: var(--mat-sys-primary); opacity: 0.5; }
+}
+
+header {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 4px 4px 4px 8px;
+  border-bottom: 1px solid var(--mat-sys-outline-variant);
+}
+
+.title { min-width: 0; }
+
+.title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.title-static { padding: 0 8px; }
+
+.spacer { flex: 1; }
+
+.body {
+  flex: 1;
+  min-height: 0;
+  background: var(--mat-sys-surface-container-low);
+}
+
+.state {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  color: var(--mat-sys-on-surface-variant);
+
+  p { margin: 0; max-width: 32ch; }
+}

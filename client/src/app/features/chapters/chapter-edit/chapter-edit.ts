@@ -48,6 +48,7 @@ import { UserSettingsService } from '@app/core/services/user-settings.service';
 import { AuthService } from '@app/core/auth/auth.service';
 import { SeriesContextService } from '@app/core/services/series-context.service';
 import { EditorBridgeService } from '../editor-bridge.service';
+import { MapPanelService } from '@app/features/maps/map-panel.service';
 import { QuickChatService } from '@app/features/ai/quick-chat.service';
 import { ChapterSyncService } from '../chapter-sync.service';
 import { RecentChaptersService } from '../recent-chapters.service';
@@ -127,6 +128,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
   private seriesContext = inject(SeriesContextService);
   private editorBridge = inject(EditorBridgeService);
   private quickChat = inject(QuickChatService);
+  readonly mapPanel = inject(MapPanelService);
   private chapterSync = inject(ChapterSyncService);
   private recentChapters = inject(RecentChaptersService);
   private factCheckService = inject(FactCheckService);
@@ -2388,6 +2390,24 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     this.sidebarCollapsed.set(collapsed);
     writeSidebarCollapsed(localStorage, collapsed);
   }
+
+  /** Page text, its left margin and the minimap: what must stay visible in each mode. */
+  private static readonly BOOK_TEXT_WIDTH = 860;
+  private static readonly CHAPTER_TEXT_WIDTH = 560;
+
+  /**
+   * Beside a docked map there may not be room for the side panel as well as the
+   * text; the side panel gives way until the map closes. The saved preference is
+   * left alone, and the author can still bring the panel back.
+   */
+  private readonly yieldSidebarToMap = effect(() => {
+    const dockWidth = this.mapPanel.dockWidth();
+    const textWidth = this.bookMode() ? ChapterEditComponent.BOOK_TEXT_WIDTH : ChapterEditComponent.CHAPTER_TEXT_WIDTH;
+    untracked(() => {
+      if (!dockWidth) this.loadSidebarCollapsed();
+      else if (window.innerWidth - dockWidth - this.sidebarWidth() < textWidth) this.sidebarCollapsed.set(true);
+    });
+  });
 
   private loadSidebarCollapsed(): void {
     this.sidebarCollapsed.set(readSidebarCollapsed(localStorage));

@@ -89,6 +89,7 @@ export interface EntityLinkSession {
 /** A map an assistant answer surfaced, shown inline as a clickable thumbnail. */
 export interface MapPreview {
   id: string;            // open the full map via /maps/:id
+  seriesId?: string;     // absent on maps saved in older chats
   title: string;
   thumbnailUrl?: string; // auto-generated snapshot; absent until one is captured
 }

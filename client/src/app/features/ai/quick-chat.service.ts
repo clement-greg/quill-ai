@@ -9,6 +9,7 @@ import { EditorReviewService } from '@app/features/chapters/editor-review.servic
 import { AuthFetchService } from '@app/core/services/auth-fetch.service';
 import { SeriesContextService } from '@app/core/services/series-context.service';
 import { UserSettingsService } from '@app/core/services/user-settings.service';
+import { MapPanelService, SIDE_DOCK_MIN_WIDTH } from '@app/features/maps/map-panel.service';
 import { ReadAloudService } from '@app/core/read-aloud/read-aloud.service';
 
 /** Remembers the last active session so a page refresh reopens it. */
@@ -31,6 +32,7 @@ export class QuickChatService {
   private readonly seriesContext = inject(SeriesContextService);
   private readonly userSettings = inject(UserSettingsService);
   private readonly readAloud = inject(ReadAloudService);
+  private readonly mapPanel = inject(MapPanelService);
 
   /** Emits the message index when the assistant drafts a new entity, so the
    *  panel can open the entity form for the author to review and save. */
@@ -231,6 +233,7 @@ export class QuickChatService {
               navigate?: { target: 'chapter' | 'book' | 'series' | 'entity'; id: string; title: string };
               runEditor?: boolean;
               map?: MapPreview;
+              openMapPanel?: boolean;
               generatingImage?: boolean;
               image?: { url: string; thumbnailUrl: string; prompt?: string };
               imageError?: boolean;
@@ -267,9 +270,13 @@ export class QuickChatService {
               this.router.navigate(this.routeFor(parsed.navigate.target, parsed.navigate.id));
               return;
             } else if (parsed.map) {
-              // The assistant surfaced a map: attach it to the message so it
-              // renders inline as a clickable thumbnail (overlay stays open).
+              // The assistant surfaced a map: open it in the panel beside the
+              // page, and leave a clickable thumbnail in the conversation.
               this.addMapToLastAssistantMessage(parsed.map);
+              const { id, seriesId } = parsed.map;
+              if (seriesId) this.revealMapPanel(() => this.mapPanel.show({ id, seriesId }));
+            } else if (parsed.openMapPanel) {
+              this.revealMapPanel(() => this.mapPanel.open());
             } else if (parsed.generatingImage) {
               this.setLastAssistantGenerating(true);
             } else if (parsed.image) {
@@ -592,6 +599,12 @@ export class QuickChatService {
       copy[copy.length - 1] = { ...last, text: last.text + delta };
       return copy;
     });
+  }
+
+  /** Opens the map panel, tucking the chat away where it would cover the map. */
+  private revealMapPanel(open: () => void): void {
+    open();
+    if (window.innerWidth < SIDE_DOCK_MIN_WIDTH) this.minimize();
   }
 
   private addMapToLastAssistantMessage(map: MapPreview): void {

@@ -12,6 +12,7 @@ import { AiAssistantService } from './ai-assistant.service';
 import { ChapterSyncService } from '@app/features/chapters/chapter-sync.service';
 import { EditorReviewService } from '@app/features/chapters/editor-review.service';
 import { AuthFetchService } from '@app/core/services/auth-fetch.service';
+import { MapPanelService } from '@app/features/maps/map-panel.service';
 import { ReadAloudService } from '@app/core/read-aloud/read-aloud.service';
 import { ReadAloudPlayhead } from '@app/core/read-aloud/read-aloud.model';
 
@@ -42,6 +43,7 @@ describe('QuickChatService', () => {
   let fetchStub: ReturnType<typeof vi.fn>;
   let aiAssistantStub: Record<string, ReturnType<typeof vi.fn>>;
   let playhead: ReadAloudPlayhead | null;
+  let mapPanelStub: Record<string, ReturnType<typeof vi.fn>>;
 
   beforeEach(() => {
     playhead = null;
@@ -57,6 +59,8 @@ describe('QuickChatService', () => {
     fetchStub = vi.fn(async () => new Response('{}', { status: 200 }));
     aiAssistantStub = { loadSessions: vi.fn(async () => undefined), loadFolders: vi.fn(async () => undefined) };
 
+    mapPanelStub = { open: vi.fn(), show: vi.fn() };
+
     TestBed.configureTestingModule({
       providers: [
         { provide: Router, useValue: { navigate: vi.fn() } },
@@ -65,6 +69,7 @@ describe('QuickChatService', () => {
         { provide: ChapterSyncService, useValue: {} },
         { provide: EditorReviewService, useValue: {} },
         { provide: AuthFetchService, useValue: { fetch: fetchStub } },
+        { provide: MapPanelService, useValue: mapPanelStub },
         { provide: ReadAloudService, useValue: { livePlayhead: async () => playhead } },
       ],
     });
@@ -99,6 +104,25 @@ describe('QuickChatService', () => {
       service.activeSessionId.set(null);
       TestBed.tick();
       expect(localStorage.getItem('quill_last_chat_session_id')).toBeNull();
+    });
+  });
+
+  describe('maps', () => {
+    const stream = (event: unknown) =>
+      fetchStub.mockImplementation(async () => new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, { status: 200 }));
+
+    it('opens the map the assistant shows beside the page and keeps a thumbnail in the chat', async () => {
+      const map = { id: 'm1', seriesId: 's1', title: 'The North' };
+      stream({ map });
+      await service.sendMessage('show me the north');
+      expect(mapPanelStub['show']).toHaveBeenCalledWith({ id: 'm1', seriesId: 's1' });
+      expect(service.messages().at(-1)?.maps).toEqual([map]);
+    });
+
+    it('opens the panel on the last-viewed map when none was named', async () => {
+      stream({ openMapPanel: true });
+      await service.sendMessage('show me the map');
+      expect(mapPanelStub['open']).toHaveBeenCalled();
     });
   });
 
