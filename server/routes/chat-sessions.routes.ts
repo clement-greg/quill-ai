@@ -755,24 +755,16 @@ async function listChapters(req: Request): Promise<{ id: string; title: string }
 
 // Maps are filtered on `archived` only, mirroring the maps route's access rule.
 const MAP_NOT_HIDDEN = '(NOT IS_DEFINED(c.archived) OR c.archived = false)';
-type MapRecord = { id: string; title?: string; thumbnailUrl?: string };
+type MapRecord = { id: string; seriesId: string; title: string; thumbnailUrl?: string };
 
-/** Finds the user's best-matching map by title, with its thumbnail if any. */
-async function resolveMapByTitle(title: string, req: Request): Promise<(TitleMatch & { thumbnailUrl?: string }) | null> {
+/** Lists the user's (non-archived) maps, without their drawing data. */
+async function listMaps(req: Request): Promise<MapRecord[]> {
   const { resources } = await getContainer('maps').items
-    .query<MapRecord>(withOwnerFilter(req, `SELECT c.id, c.title, c.thumbnailUrl FROM c WHERE ${MAP_NOT_HIDDEN}`))
+    .query<MapRecord>(withOwnerFilter(req, `SELECT c.id, c.seriesId, c.title, c.thumbnailUrl FROM c WHERE ${MAP_NOT_HIDDEN}`))
     .fetchAll();
-  const match = bestTitleMatch(resources, title);
-  if (!match) return null;
-  return { ...match, thumbnailUrl: resources.find(m => m.id === match.id)?.thumbnailUrl };
-}
-
-/** Lists the user's (non-archived) maps as {id, title}. */
-async function listMaps(req: Request): Promise<{ id: string; title: string }[]> {
-  const { resources } = await getContainer('maps').items
-    .query<MapRecord>(withOwnerFilter(req, `SELECT c.id, c.title FROM c WHERE ${MAP_NOT_HIDDEN}`))
-    .fetchAll();
-  return resources.map(r => ({ id: r.id, title: r.title ?? '' })).filter(m => m.title);
+  return resources
+    .filter(m => m.title)
+    .map(({ id, seriesId, title, thumbnailUrl }) => ({ id, seriesId, title, thumbnailUrl }));
 }
 
 type ChapterEntityRecord = Pick<Entity, 'id' | 'name' | 'firstName' | 'lastName' | 'nickname' | 'personality' | 'isNarrator'>;
@@ -2234,6 +2226,74 @@ export function getFindThoughtsTool(req: Request): ChatTool {
   };
 }
 
+/**
+ * Opens one of the author's maps in the panel beside the page they're working
+ * on. `currentSeriesId` is the series in view, whose maps are preferred.
+ */
+function getShowMapTool(req: Request, currentSeriesId?: string): ChatTool {
+  return {
+    definition: {
+      type: 'function',
+      function: {
+        name: 'show_map',
+        description:
+          'Open one of the user\'s maps in a panel beside the page they are working on, so they can look at it ' +
+          'while they keep writing. Use this when the user asks to see, show, open, display, or pull up a map ' +
+          '(e.g. "show me the map", "show me the map of the Northern Kingdoms"). Pass "name" only when the user ' +
+          'said which map; call it WITHOUT name for a plain "show me the map". If it returns availableMaps ' +
+          'without showing one, ask the user which they meant. Prefer this over the navigate tool for maps: it ' +
+          'does not take the user away from their page. Once a map is shown, confirm in one short sentence.',
+        parameters: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'The map title or place the user referred to, if they gave one.' },
+          },
+          required: [],
+        },
+      },
+    },
+    execute: async args => {
+      const name = String(args['name'] ?? '').trim();
+      const maps = await listMaps(req);
+      const inSeries = maps.filter(m => m.seriesId === currentSeriesId);
+      const match = name ? bestTitleMatch(inSeries, name) ?? bestTitleMatch(maps, name) : null;
+      // With no name, the only map there is to show is the one they mean.
+      const candidates = inSeries.length ? inSeries : maps;
+      const map = match ? maps.find(m => m.id === match.id) : !name && candidates.length === 1 ? candidates[0] : undefined;
+      if (map) {
+        return {
+          toolResult: { shown: true, mapId: map.id, title: map.title },
+          sse: { map },
+        };
+      }
+      // Several maps in this series: the panel opens on the last one they viewed.
+      if (!name && inSeries.length > 1) {
+        return {
+          toolResult: {
+            shown: true,
+            availableMaps: inSeries.map(m => m.title),
+            message:
+              'The map panel is open on the map they last viewed in this series. Say so briefly, and that they ' +
+              'can switch between availableMaps from the panel\'s title or by asking.',
+          },
+          sse: { openMapPanel: true },
+        };
+      }
+      return {
+        toolResult: {
+          shown: false,
+          availableMaps: maps.map(m => m.title),
+          message: !maps.length
+            ? 'The user has no maps yet. They can create one from the Maps page.'
+            : name
+              ? `No map matching "${name}" was found. Ask the user which map they meant, choosing from availableMaps.`
+              : 'The current series has no maps. Ask the user which map to show, choosing from availableMaps.',
+        },
+      };
+    },
+  };
+}
+
 /** Tools available to the quick-chat (cross-series) assistant. */
 function quickChatTools(
   req: Request,
@@ -2241,6 +2301,8 @@ function quickChatTools(
   citations: ChapterCitation[],
   /** Where the read-aloud player is, if it's going: notes default to that spot. */
   playhead: Playhead | null = null,
+  /** The series the author is working in, for "show me the map". */
+  currentSeriesId?: string,
 ): Record<string, ChatTool> {
   return {
     research_entity: getResearchEntityTool(req),
@@ -2400,47 +2462,7 @@ function quickChatTools(
         };
       },
     },
-    show_map: {
-      definition: {
-        type: 'function',
-        function: {
-          name: 'show_map',
-          description:
-            'Display one of the user\'s maps inline in the chat as a thumbnail they can click to open at full ' +
-            'size. Use this when the user asks to see, show, display, or pull up a map by name (e.g. "show me the ' +
-            'map of the Northern Kingdoms"). Pass "name" as the map title the user referred to. If no map matches, ' +
-            'the tool returns the list of available maps so you can ask the user which one they meant. Prefer this ' +
-            'over the navigate tool when the user wants to view a map without leaving the chat.',
-          parameters: {
-            type: 'object',
-            properties: {
-              name: { type: 'string', description: 'The map title the user referred to.' },
-            },
-            required: ['name'],
-          },
-        },
-      },
-      execute: async args => {
-        const name = String(args['name'] ?? '').trim();
-        const map = name ? await resolveMapByTitle(name, req) : null;
-        if (!map) {
-          const availableMaps = (await listMaps(req)).map(m => m.title);
-          return {
-            toolResult: {
-              found: false,
-              availableMaps,
-              message: name
-                ? `No map matching "${name}" was found. Ask the user which map they meant, choosing from availableMaps.`
-                : 'No map name was given. Ask the user which map to show, choosing from availableMaps.',
-            },
-          };
-        }
-        return {
-          toolResult: { found: true, mapId: map.id, title: map.title, hasThumbnail: !!map.thumbnailUrl },
-          sse: { map: { id: map.id, title: map.title, thumbnailUrl: map.thumbnailUrl } },
-        };
-      },
-    },
+    show_map: getShowMapTool(req, currentSeriesId),
     add_book_note: {
       successLottie: 'https://lottie.host/883c202e-9be4-4254-9dba-3fdc86a4ac69/7iuM3NQkyu.json',
       definition: {
@@ -2800,6 +2822,7 @@ function seriesChatTools(req: Request, scope: { seriesId?: string }, citations: 
     save_thought: getSaveThoughtTool(req),
     find_thoughts: getFindThoughtsTool(req),
     search_chapter_text: getSearchChapterTextTool(scope, citations, req),
+    show_map: getShowMapTool(req, scope.seriesId),
     ...taskChatTools(req, { seriesId: scope.seriesId }),
   };
 }
@@ -3385,14 +3408,14 @@ router.post('/quick-chat', async (req: Request, res: Response) => {
   const taskTools = taskChatTools(req, { defaultBookId: chapterBookId });
   const tools = chapterContext?.chapterId
     ? {
-        ...quickChatTools(req, {}, citations, playhead),
+        ...quickChatTools(req, {}, citations, playhead, seriesIdHint),
         ...taskTools,
         ...entityTools,
         get_chapter_text: getChapterTextTool(chapterContext.chapterId, req),
         link_entity_references: getLinkEntityReferencesTool(req),
         propose_chapter_edit: getProposeChapterEditTool(chapterContext.chapterId, req),
       }
-    : { ...quickChatTools(req, {}, citations, playhead), ...taskTools, ...entityTools };
+    : { ...quickChatTools(req, {}, citations, playhead, seriesIdHint), ...taskTools, ...entityTools };
   const guidance =
     IMAGE_TOOL_GUIDANCE + ENTITY_RESEARCH_GUIDANCE + ENTITY_DESCRIPTION_GUIDANCE + SEARCH_CHAPTER_TEXT_GUIDANCE + SAVE_THOUGHT_GUIDANCE + FIND_THOUGHTS_GUIDANCE +
     taskGuidance(req) + playheadGuidance(playhead) +

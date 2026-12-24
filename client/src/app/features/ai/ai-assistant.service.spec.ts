@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 import { ChatFolder, ChatSession, ChatSessionSummary } from '@shared/models';
 import { AiAssistantService } from './ai-assistant.service';
 import { SeriesContextService } from '@app/core/services/series-context.service';
+import { MapPanelService } from '@app/features/maps/map-panel.service';
 import { AuthFetchService } from '@app/core/services/auth-fetch.service';
 
 function summary(overrides: Partial<ChatSessionSummary> = {}): ChatSessionSummary {
@@ -49,6 +50,7 @@ describe('AiAssistantService', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: SeriesContextService, useValue: { currentSeriesId: contextSeriesId } },
+        { provide: MapPanelService, useValue: {} },
         { provide: AuthFetchService, useValue: { fetch: fetchStub } },
       ],
     });

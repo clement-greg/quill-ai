@@ -1,8 +1,9 @@
 import { Injectable, inject, signal, computed } from '@angular/core';
-import { ChapterCitation, ChatFolder, ChatMessageHighlight, ChatSession, ChatSessionMessage, ChatSessionSummary, FolderFile, FolderNote } from '@shared/models';
+import { ChapterCitation, ChatFolder, ChatMessageHighlight, ChatSession, ChatSessionMessage, ChatSessionSummary, FolderFile, FolderNote, MapPreview } from '@shared/models';
 import { Series } from '@shared/models/series.model';
 import { SeriesContextService } from '@app/core/services/series-context.service';
 import { AuthFetchService } from '@app/core/services/auth-fetch.service';
+import { MapPanelService } from '@app/features/maps/map-panel.service';
 import { UserSettingsService } from '@app/core/services/user-settings.service';
 
 const PENDING_ID = '__pending__';
@@ -12,6 +13,7 @@ export class AiAssistantService {
   private readonly seriesContext = inject(SeriesContextService);
   private readonly authFetchService = inject(AuthFetchService);
   private readonly userSettings = inject(UserSettingsService);
+  private readonly mapPanel = inject(MapPanelService);
 
   // Panel open/closed state
   readonly isOpen = signal(false);
@@ -434,6 +436,8 @@ export class AiAssistantService {
             generatingImage?: boolean;
             image?: { url: string; thumbnailUrl: string; prompt?: string };
             imageError?: boolean;
+            map?: MapPreview;
+            openMapPanel?: boolean;
           };
           if (parsed.error) {
             this.updateLastAssistantMessage(`Error: ${parsed.error}`);
@@ -443,6 +447,11 @@ export class AiAssistantService {
             this.setLastAssistantImage(parsed.image.url, parsed.image.thumbnailUrl);
           } else if (parsed.imageError) {
             this.setLastAssistantGenerating(false);
+          } else if (parsed.map?.seriesId) {
+            const { id, seriesId } = parsed.map;
+            this.revealMapPanel(() => this.mapPanel.show({ id, seriesId }));
+          } else if (parsed.openMapPanel) {
+            this.revealMapPanel(() => this.mapPanel.open());
           } else if (parsed.content) {
             this.appendToLastAssistantMessage(parsed.content);
           } else if (parsed.sources) {
@@ -481,6 +490,12 @@ export class AiAssistantService {
       this.streaming.set(false);
       this.abortController = null;
     }
+  }
+
+  /** Opens the map panel, closing this one on windows too narrow to dock both. */
+  private revealMapPanel(open: () => void): void {
+    open();
+    if (window.innerWidth < 1800) this.isOpen.set(false);
   }
 
   async addHighlight(messageIndex: number, highlight: ChatMessageHighlight): Promise<void> {

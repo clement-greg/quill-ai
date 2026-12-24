@@ -6,7 +6,7 @@
 .page {
     display: flex;
     flex-direction: column;
-    height: calc(100dvh - var(--toolbar-height) - 20px); /* iOS Safari: dynamic viewport */
+    height: calc(100dvh - var(--toolbar-height) - var(--map-dock-height) - 20px); /* iOS Safari: dynamic viewport */
     overflow: hidden;
     padding: 20px;
     padding-bottom: 0;
@@ -1132,8 +1132,8 @@ button.mobile-only {
 
   .page {
     /* 56px mobile toolbar */
-    height: calc(100vh - 56px);
-    height: calc(100dvh - 56px); /* iOS Safari: use dynamic viewport height */
+    height: calc(100vh - 56px - var(--map-dock-height));
+    height: calc(100dvh - 56px - var(--map-dock-height)); /* iOS Safari: use dynamic viewport height */
     padding: 0;
     overflow: hidden;
     position: relative;

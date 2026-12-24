@@ -26,6 +26,12 @@
   @if (auth.currentUser()) {
     <app-unsaved-drafts-menu />
 
+    <button mat-icon-button (click)="mapPanel.toggle()" (mousedown)="$event.preventDefault()"
+            [class.ai-btn-active]="mapPanel.isOpen()" [attr.aria-pressed]="mapPanel.isOpen()"
+            [title]="mapPanel.isOpen() ? 'Hide map' : 'Show map'" aria-label="Map panel">
+      <mat-icon>map</mat-icon>
+    </button>
+
     @if (voiceMode.supported) {
       <button mat-icon-button class="voice-btn" [class.voice-on]="voiceMode.active()" (click)="voiceMode.open()"
               [attr.aria-label]="voiceMode.active() ? 'Talk to Quill (listening)' : 'Talk to Quill'">
@@ -55,6 +61,9 @@
   <app-app-explorer />
   <app-quick-chat />
   <app-read-aloud-player />
+  @if (mapPanelVisible()) {
+    <app-map-panel />
+  }
 }
 
 @if (updateCheck.updateAvailable()) {

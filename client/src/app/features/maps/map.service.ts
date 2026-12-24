@@ -1,12 +1,15 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { Observable, Subject, tap } from 'rxjs';
 import { SeriesMap } from '@shared/models/map.model';
 
 @Injectable({ providedIn: 'root' })
 export class MapService {
   private http = inject(HttpClient);
   private readonly apiUrl = '/api/maps';
+
+  /** Emits each map after it has been saved. */
+  readonly saved = new Subject<SeriesMap>();
 
   getBySeries(seriesId: string): Observable<SeriesMap[]> {
     return this.http.get<SeriesMap[]>(`${this.apiUrl}/series/${seriesId}`);
@@ -21,7 +24,7 @@ export class MapService {
   }
 
   update(map: SeriesMap): Observable<SeriesMap> {
-    return this.http.put<SeriesMap>(`${this.apiUrl}/${map.id}`, map);
+    return this.http.put<SeriesMap>(`${this.apiUrl}/${map.id}`, map).pipe(tap(saved => this.saved.next(saved)));
   }
 
   archive(id: string): Observable<SeriesMap> {
