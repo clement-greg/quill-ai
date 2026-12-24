@@ -237,6 +237,7 @@
                   [seriesId]="aiAssistant.selectedSeriesId() ?? ''"
                   [initialContent]="activeNote()!.content"
                   placeholder="Start writing your note…"
+                  (entityEditRequest)="aiAssistant.editEntity($event.id)"
                   (contentChange)="onNoteContentChange($event)">
                 </app-rich-text-editor>
               </div>

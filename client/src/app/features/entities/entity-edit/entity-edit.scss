@@ -26,6 +26,24 @@
   margin-top: 24px;
 }
 
+/* In the floating panel the form scrolls, so keep Save within reach. */
+:host-context(app-entity-quick-edit) .entity-edit-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 10px 0;
+  background: var(--mat-sys-surface);
+  border-top: 1px solid var(--mat-sys-outline-variant);
+}
+
+/* Along the bottom of a narrow window, leave room for the chat button. */
+@media (max-width: 1099.98px) {
+  :host-context(app-entity-quick-edit) .entity-edit-actions {
+    padding-left: 56px;
+    gap: 4px;
+  }
+}
+
 .entity-edit-biography {
   margin-top: 24px;
 }

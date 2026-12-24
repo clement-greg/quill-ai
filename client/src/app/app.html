@@ -32,6 +32,14 @@
       <mat-icon>map</mat-icon>
     </button>
 
+    @if (!onEntitiesPage()) {
+      <button mat-icon-button (click)="entityQuickEdit.toggle()" (mousedown)="$event.preventDefault()"
+              [class.ai-btn-active]="entityQuickEdit.isOpen()" [attr.aria-pressed]="entityQuickEdit.isOpen()"
+              [title]="entityQuickEdit.isOpen() ? 'Close entity' : 'Edit an entity'" aria-label="Entity panel">
+        <mat-icon>person</mat-icon>
+      </button>
+    }
+
     @if (voiceMode.supported) {
       <button mat-icon-button class="voice-btn" [class.voice-on]="voiceMode.active()" (click)="voiceMode.open()"
               [attr.aria-label]="voiceMode.active() ? 'Talk to Quill (listening)' : 'Talk to Quill'">
@@ -63,6 +71,9 @@
   <app-read-aloud-player />
   @if (mapPanelVisible()) {
     <app-map-panel />
+  }
+  @if (entityPanelMounted()) {
+    <app-entity-quick-edit [style.display]="entityPanelHidden() ? 'none' : null" />
   }
 }
 

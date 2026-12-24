@@ -12,6 +12,7 @@ import { AiAssistantService } from './ai-assistant.service';
 import { ChapterSyncService } from '@app/features/chapters/chapter-sync.service';
 import { EditorReviewService } from '@app/features/chapters/editor-review.service';
 import { AuthFetchService } from '@app/core/services/auth-fetch.service';
+import { EntityQuickEditService } from '@app/features/entities/entity-quick-edit/entity-quick-edit.service';
 import { MapPanelService } from '@app/features/maps/map-panel.service';
 import { ReadAloudService } from '@app/core/read-aloud/read-aloud.service';
 import { ReadAloudPlayhead } from '@app/core/read-aloud/read-aloud.model';
@@ -44,6 +45,7 @@ describe('QuickChatService', () => {
   let aiAssistantStub: Record<string, ReturnType<typeof vi.fn>>;
   let playhead: ReadAloudPlayhead | null;
   let mapPanelStub: Record<string, ReturnType<typeof vi.fn>>;
+  let editEntity: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     playhead = null;
@@ -60,6 +62,7 @@ describe('QuickChatService', () => {
     aiAssistantStub = { loadSessions: vi.fn(async () => undefined), loadFolders: vi.fn(async () => undefined) };
 
     mapPanelStub = { open: vi.fn(), show: vi.fn() };
+    editEntity = vi.fn();
 
     TestBed.configureTestingModule({
       providers: [
@@ -70,6 +73,7 @@ describe('QuickChatService', () => {
         { provide: EditorReviewService, useValue: {} },
         { provide: AuthFetchService, useValue: { fetch: fetchStub } },
         { provide: MapPanelService, useValue: mapPanelStub },
+        { provide: EntityQuickEditService, useValue: { edit: editEntity } },
         { provide: ReadAloudService, useValue: { livePlayhead: async () => playhead } },
       ],
     });
@@ -107,7 +111,7 @@ describe('QuickChatService', () => {
     });
   });
 
-  describe('maps', () => {
+  describe('side panels', () => {
     const stream = (event: unknown) =>
       fetchStub.mockImplementation(async () => new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, { status: 200 }));
 
@@ -123,6 +127,12 @@ describe('QuickChatService', () => {
       stream({ openMapPanel: true });
       await service.sendMessage('show me the map');
       expect(mapPanelStub['open']).toHaveBeenCalled();
+    });
+
+    it('opens the form of the entity the author wants to edit', async () => {
+      stream({ editEntity: { id: 'e1' } });
+      await service.sendMessage('edit Dale');
+      expect(editEntity).toHaveBeenCalledWith('e1');
     });
   });
 

@@ -48,6 +48,7 @@ import { UserSettingsService } from '@app/core/services/user-settings.service';
 import { AuthService } from '@app/core/auth/auth.service';
 import { SeriesContextService } from '@app/core/services/series-context.service';
 import { EditorBridgeService } from '../editor-bridge.service';
+import { EntityQuickEditService } from '@app/features/entities/entity-quick-edit/entity-quick-edit.service';
 import { MapPanelService } from '@app/features/maps/map-panel.service';
 import { QuickChatService } from '@app/features/ai/quick-chat.service';
 import { ChapterSyncService } from '../chapter-sync.service';
@@ -129,6 +130,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
   private editorBridge = inject(EditorBridgeService);
   private quickChat = inject(QuickChatService);
   readonly mapPanel = inject(MapPanelService);
+  private readonly quickEdit = inject(EntityQuickEditService);
   private chapterSync = inject(ChapterSyncService);
   private recentChapters = inject(RecentChaptersService);
   private factCheckService = inject(FactCheckService);
@@ -253,9 +255,6 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     }
     return found.sort((a, b) => a.pos - b.pos).map(f => f.entity);
   });
-
-  // ── Entity editing slide-out ─────────────────────────────────────────────
-  editingEntity = signal<Entity | null>(null);
 
   // ── AI stats slide-out ───────────────────────────────────────────────────
   showAiStats = signal(false);
@@ -520,6 +519,10 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
 
   private initSubscriptions(): void {
     this.entityUpdatedSub = this.entityService.updated$.subscribe(e => this.onEntityUpdated(e));
+    this.entityUpdatedSub.add(this.quickEdit.photoSaved$.subscribe(saved =>
+      this.entities.update(list => list.map(e => e.id === saved.id ? saved : e))));
+    this.entityUpdatedSub.add(this.quickEdit.archived$.subscribe(id =>
+      this.entities.update(list => list.filter(e => e.id !== id))));
 
     this.chapterSyncSub = this.chapterSync.updates$.subscribe(async update => {
       const current = this.chapter();
@@ -1123,9 +1126,8 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
   }
 
   onEntityEditRequest(entity: Entity): void {
-    // One panel at a time in the right slide-out.
     this.showAiStats.set(false);
-    this.editingEntity.set(entity);
+    this.quickEdit.edit(entity.id);
   }
 
   onEditorPendingSuggestionsChange(suggestions: SuggestedEntityCard[]): void {
@@ -2267,16 +2269,10 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     });
   }
 
-  // ── Entity edit slide-out ────────────────────────────────────────────────
-
-  saveEntityEdit(entity: Entity): void {
-    this.entityService.update(entity).subscribe({
-      next: () => this.editingEntity.set(null),
-    });
-  }
+  // ── Entity changes made in other panels ──────────────────────────────────
 
   /**
-   * An entity was saved, here or from another panel. The server has already
+   * An entity was saved from another panel. The server has already
    * renamed it in the stored chapters; do the same to the copies held here, so
    * a later save doesn't put the old name back.
    */
@@ -2302,24 +2298,7 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     this.bookChapters.update(list => list.map(c => ({ ...c, content: sync(c.content) })));
   }
 
-  archiveEntityEdit(id: string): void {
-    this.entityService.archive(id).subscribe({
-      next: () => {
-        this.entities.update(list => list.filter(e => e.id !== id));
-        this.editingEntity.set(null);
-      },
-    });
-  }
-
-  /** Keeps the entity list in sync with a photo saved mid-edit, without resetting the form. */
-  onEntityPhotoSaved(saved: Entity): void {
-    this.entities.update(list => list.map(e => e.id === saved.id ? saved : e));
-  }
-
-  cancelEntityEdit(): void { this.editingEntity.set(null); }
-
   openAiStats(): void {
-    this.editingEntity.set(null);
     const current = this.chapter();
     if (current && this.editorRef) {
       this.chapter.set({ ...current, content: this.editorRef.getContent() });
@@ -2359,7 +2338,6 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
 
   onRightPanelChange(open: boolean): void {
     if (!open) {
-      this.editingEntity.set(null);
       this.showAiStats.set(false);
     }
   }

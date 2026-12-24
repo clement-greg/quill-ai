@@ -3,6 +3,7 @@ import { ChapterCitation, ChatFolder, ChatMessageHighlight, ChatSession, ChatSes
 import { Series } from '@shared/models/series.model';
 import { SeriesContextService } from '@app/core/services/series-context.service';
 import { AuthFetchService } from '@app/core/services/auth-fetch.service';
+import { EntityQuickEditService } from '@app/features/entities/entity-quick-edit/entity-quick-edit.service';
 import { MapPanelService } from '@app/features/maps/map-panel.service';
 import { UserSettingsService } from '@app/core/services/user-settings.service';
 
@@ -14,6 +15,7 @@ export class AiAssistantService {
   private readonly authFetchService = inject(AuthFetchService);
   private readonly userSettings = inject(UserSettingsService);
   private readonly mapPanel = inject(MapPanelService);
+  private readonly entityQuickEdit = inject(EntityQuickEditService);
 
   // Panel open/closed state
   readonly isOpen = signal(false);
@@ -438,6 +440,7 @@ export class AiAssistantService {
             imageError?: boolean;
             map?: MapPreview;
             openMapPanel?: boolean;
+            editEntity?: { id: string };
           };
           if (parsed.error) {
             this.updateLastAssistantMessage(`Error: ${parsed.error}`);
@@ -449,9 +452,11 @@ export class AiAssistantService {
             this.setLastAssistantGenerating(false);
           } else if (parsed.map?.seriesId) {
             const { id, seriesId } = parsed.map;
-            this.revealMapPanel(() => this.mapPanel.show({ id, seriesId }));
+            this.revealPanel(() => this.mapPanel.show({ id, seriesId }));
           } else if (parsed.openMapPanel) {
-            this.revealMapPanel(() => this.mapPanel.open());
+            this.revealPanel(() => this.mapPanel.open());
+          } else if (parsed.editEntity) {
+            this.editEntity(parsed.editEntity.id);
           } else if (parsed.content) {
             this.appendToLastAssistantMessage(parsed.content);
           } else if (parsed.sources) {
@@ -492,8 +497,13 @@ export class AiAssistantService {
     }
   }
 
-  /** Opens the map panel, closing this one on windows too narrow to dock both. */
-  private revealMapPanel(open: () => void): void {
+  /** Opens an entity's form in the panel beside the page. */
+  editEntity(id: string): void {
+    this.revealPanel(() => this.entityQuickEdit.edit(id));
+  }
+
+  /** Opens a side panel, closing this one on windows too narrow to dock both. */
+  private revealPanel(open: () => void): void {
     open();
     if (window.innerWidth < 1800) this.isOpen.set(false);
   }

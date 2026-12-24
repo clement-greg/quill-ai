@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -6,7 +6,8 @@ import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { SeriesContextService } from '@app/core/services/series-context.service';
-import { MapPanelService, SIDE_PANEL_MIN_WIDTH } from '../map-panel.service';
+import { FloatingPanelComponent } from '@app/shared/floating-panel/floating-panel';
+import { MapPanelService } from '../map-panel.service';
 import { MapViewerComponent } from './map-viewer';
 
 /**
@@ -17,14 +18,13 @@ import { MapViewerComponent } from './map-viewer';
 @Component({
   selector: 'app-map-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatButtonModule, MatIconModule, MatMenuModule, MatProgressSpinnerModule, MatTooltipModule, MapViewerComponent],
+  imports: [MatButtonModule, MatIconModule, MatMenuModule, MatProgressSpinnerModule, MatTooltipModule, FloatingPanelComponent, MapViewerComponent],
   template: `
-    <!-- Swallowing mousedown keeps the text cursor in the editor while the map is used. -->
-    <aside class="map-panel" aria-label="Map" [class.resizing]="resizing()"
-           [style.--map-width.px]="panel.width()" [style.--map-height.px]="panel.height()" (mousedown)="$event.preventDefault()">
-      <div class="resize-handle" (pointerdown)="startResize($event)" aria-hidden="true"></div>
-
-      <header>
+    <app-floating-panel label="Map" keepEditorFocus
+                        [width]="panel.width()" (widthChange)="panel.setWidth($event)"
+                        [height]="panel.height()" (heightChange)="panel.setHeight($event)"
+                        (closed)="panel.close()">
+      <ng-container ngProjectAs="[panel-header]">
         @if (panel.maps().length > 1) {
           <button mat-button type="button" class="title" [matMenuTriggerFor]="mapMenu" aria-label="Choose a map">
             <span class="title-text">{{ panel.selected()?.title }}</span>
@@ -44,10 +44,7 @@ import { MapViewerComponent } from './map-viewer';
             <mat-icon>edit</mat-icon>
           </button>
         }
-        <button mat-icon-button type="button" (click)="panel.close()" aria-label="Close map" matTooltip="Close">
-          <mat-icon>close</mat-icon>
-        </button>
-      </header>
+      </ng-container>
 
       <div class="body">
         @if (panel.selected(); as map) {
@@ -76,7 +73,7 @@ import { MapViewerComponent } from './map-viewer';
           </div>
         }
       </div>
-    </aside>
+    </app-floating-panel>
   `,
   styleUrl: './map-panel.scss',
 })
@@ -84,8 +81,6 @@ export class MapPanelComponent {
   readonly panel = inject(MapPanelService);
   private readonly router = inject(Router);
   private readonly seriesContext = inject(SeriesContextService);
-
-  readonly resizing = signal(false);
 
   constructor() {
     // Moving to another series brings up that series' maps.
@@ -110,28 +105,5 @@ export class MapPanelComponent {
   openMapList(): void {
     this.panel.close();
     void this.router.navigate(['/series', this.panel.seriesId(), 'maps']);
-  }
-
-  /** Drags the panel's inner edge: its width at the side, its height along the bottom. */
-  startResize(event: PointerEvent): void {
-    event.preventDefault();
-    const handle = event.currentTarget as HTMLElement;
-    const { offsetWidth, offsetHeight } = handle.parentElement!;
-    const atSide = window.innerWidth >= SIDE_PANEL_MIN_WIDTH;
-    handle.setPointerCapture(event.pointerId);
-    this.resizing.set(true);
-    const move = (e: PointerEvent) => {
-      if (atSide) this.panel.setWidth(offsetWidth + event.clientX - e.clientX);
-      else this.panel.setHeight(offsetHeight + event.clientY - e.clientY);
-    };
-    const end = () => {
-      this.resizing.set(false);
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', end);
-      handle.removeEventListener('pointercancel', end);
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
   }
 }

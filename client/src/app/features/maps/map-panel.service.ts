@@ -8,8 +8,6 @@ import { FIT_VIEW, MapView } from './map-panel/map-view';
 const PREFS_KEY = 'quill-map-panel';
 const MIN_WIDTH = 280;
 const MIN_HEIGHT = 160;
-/** Narrower windows show the panel along the bottom (breakpoint in map-panel.scss). */
-export const SIDE_PANEL_MIN_WIDTH = 1100;
 
 /** How the author left the panel; kept on this device between visits. */
 interface MapPanelPrefs {

@@ -19,13 +19,15 @@ import { BreadcrumbDropdownComponent } from '@app/shared/breadcrumb-dropdown/bre
 import { AppExplorerComponent } from '@app/shared/app-explorer/app-explorer';
 import { QuickChatComponent } from '@app/features/ai/quick-chat/quick-chat';
 import { QuickChatService } from '@app/features/ai/quick-chat.service';
+import { EntityQuickEditComponent } from '@app/features/entities/entity-quick-edit/entity-quick-edit';
+import { EntityQuickEditService } from '@app/features/entities/entity-quick-edit/entity-quick-edit.service';
 import { MapPanelComponent } from '@app/features/maps/map-panel/map-panel';
 import { MapPanelService } from '@app/features/maps/map-panel.service';
 import { UnsavedDraftsMenuComponent } from '@app/shared/unsaved-drafts-menu/unsaved-drafts-menu';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, MatToolbarModule, MatButtonModule, MatIconModule, AiAssistantComponent, BreadcrumbDropdownComponent, AppExplorerComponent, QuickChatComponent, UnsavedDraftsMenuComponent, ReadAloudPlayerComponent, MapPanelComponent],
+  imports: [RouterOutlet, RouterLink, MatToolbarModule, MatButtonModule, MatIconModule, AiAssistantComponent, BreadcrumbDropdownComponent, AppExplorerComponent, QuickChatComponent, UnsavedDraftsMenuComponent, ReadAloudPlayerComponent, MapPanelComponent, EntityQuickEditComponent],
   templateUrl: './app.html',
   styleUrl: './app.scss',
   host: {
@@ -40,6 +42,7 @@ export class App implements OnInit, OnDestroy {
   explorer = inject(ExplorerService);
   readonly voiceMode = inject(VoiceModeService);
   readonly mapPanel = inject(MapPanelService);
+  readonly entityQuickEdit = inject(EntityQuickEditService);
   private router = inject(Router);
   private quickChat = inject(QuickChatService);
   settings = inject(UserSettingsService);
@@ -106,7 +109,14 @@ export class App implements OnInit, OnDestroy {
 
   readonly mapPanelVisible = computed(() => this.mapPanel.isOpen() && !!this.auth.currentUser() && !this.isUnthemed());
 
-  /** Lets the map panel sit beside the Resource Manager where that docks. */
+  /** The entities page has its own, fuller editor. */
+  readonly onEntitiesPage = computed(() => (this.currentUrl() ?? '').startsWith('/entities'));
+  readonly entityPanelHidden = computed(() => this.isUnthemed() || this.onEntitiesPage());
+  /** Unsaved edits keep the panel alive, out of sight, on pages that don't show it. */
+  readonly entityPanelMounted = computed(() =>
+    this.entityQuickEdit.isOpen() && !!this.auth.currentUser() && (!this.entityPanelHidden() || this.entityQuickEdit.dirty()));
+
+  /** Lets the floating panels sit beside the Resource Manager where that docks. */
   private resourceManagerDockedEffect = effect(() => {
     document.body.classList.toggle('resource-manager-docked', this.aiAssistant.isOpen());
   });

@@ -72,6 +72,18 @@ describe('EntityEditComponent profile photo', () => {
     expect(saved[0]).toMatchObject({ name: 'Alonzo Mendoza', firstName: 'Alonzo', lastName: 'Mendoza' });
   });
 
+  it('knows when there are unsaved edits', () => {
+    setProfilePhoto.mockReturnValue(of(ENTITY));
+    const cmp = create(ENTITY, false);
+    expect(cmp.dirty()).toBe(false);
+    cmp.setProfilePhoto('https://blob/o.png', 'https://blob/t.png');
+    expect(cmp.dirty()).toBe(false);
+    cmp.update('nickname', 'Countess');
+    expect(cmp.dirty()).toBe(true);
+    cmp.update('nickname', '');
+    expect(cmp.dirty()).toBe(false);
+  });
+
   it('keeps other unsaved edits in the draft', () => {
     setProfilePhoto.mockReturnValue(of(ENTITY));
     const cmp = create(ENTITY, false);

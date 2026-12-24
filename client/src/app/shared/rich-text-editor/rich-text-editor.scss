@@ -469,6 +469,7 @@
   transition: opacity 0.15s;
 }
 
+.rte-popup-edit-btn + .rte-popup-edit-btn { margin-left: 0; }
 .rte-popup-edit-btn:hover { opacity: 1; }
 
 /* ── Context menu ────────────────────────────────────── */
