@@ -1,7 +1,6 @@
 main {
-  height: calc(100vh - var(--toolbar-height) - var(--map-dock-height));
-  height: calc(100dvh - var(--toolbar-height) - var(--map-dock-height)); /* iOS Safari: use dynamic viewport height */
-  margin-right: var(--map-dock-width);
+  height: calc(100vh - var(--toolbar-height));
+  height: calc(100dvh - var(--toolbar-height)); /* iOS Safari: use dynamic viewport height */
   overflow: hidden;
 }
 
@@ -10,7 +9,7 @@ main {
     transition: margin-right 0.28s cubic-bezier(0.4, 0, 0.2, 1);
   }
   main.resource-manager-open {
-    margin-right: calc(var(--ai-panel-width, 700px) + var(--map-dock-width));
+    margin-right: var(--ai-panel-width, 700px);
   }
   main.resizing {
     transition: none;

@@ -16,23 +16,6 @@ body.app-toolbar-hidden {
   --toolbar-height: 0px;
 }
 
-/* Room the page gives up to the map panel: a column at the right on wide windows,
-   a strip along the bottom on narrow ones. The breakpoint must match map-panel.scss. */
-body {
-  --map-dock-width: 0px;
-  --map-dock-height: 0px;
-}
-@media (min-width: 1100px) {
-  body.map-panel-open {
-    --map-dock-width: min(var(--map-panel-width), 50vw);
-  }
-}
-@media (max-width: 1099.98px) {
-  body.map-panel-open {
-    --map-dock-height: 42dvh;
-  }
-}
-
 /* Sticky filter input inside mat-select panels (rendered outside component scope) */
 .select-filter {
   padding: 8px 12px 4px;

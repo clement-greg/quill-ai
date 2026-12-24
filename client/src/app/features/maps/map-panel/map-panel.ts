@@ -1,17 +1,18 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { MapPanelService } from '../map-panel.service';
+import { SeriesContextService } from '@app/core/services/series-context.service';
+import { MapPanelService, SIDE_PANEL_MIN_WIDTH } from '../map-panel.service';
 import { MapViewerComponent } from './map-viewer';
 
 /**
- * Read-only map docked beside the current page: at the right on wide windows,
- * along the bottom on narrow ones. The page makes room for it (see the
- * --map-dock-* variables in styles.css) and stays fully usable.
+ * Read-only map floating over the current page: at the right on wide windows,
+ * along the bottom on narrow ones. There is no backdrop, so the rest of the
+ * page stays usable.
  */
 @Component({
   selector: 'app-map-panel',
@@ -19,7 +20,8 @@ import { MapViewerComponent } from './map-viewer';
   imports: [MatButtonModule, MatIconModule, MatMenuModule, MatProgressSpinnerModule, MatTooltipModule, MapViewerComponent],
   template: `
     <!-- Swallowing mousedown keeps the text cursor in the editor while the map is used. -->
-    <aside class="map-panel" aria-label="Map" [class.resizing]="resizing()" (mousedown)="$event.preventDefault()">
+    <aside class="map-panel" aria-label="Map" [class.resizing]="resizing()"
+           [style.--map-width.px]="panel.width()" [style.--map-height.px]="panel.height()" (mousedown)="$event.preventDefault()">
       <div class="resize-handle" (pointerdown)="startResize($event)" aria-hidden="true"></div>
 
       <header>
@@ -50,7 +52,8 @@ import { MapViewerComponent } from './map-viewer';
       <div class="body">
         @if (panel.selected(); as map) {
           @if (imageUrl(); as src) {
-            <app-map-viewer [src]="src" [alt]="map.title + ' map'" />
+            <app-map-viewer [src]="src" [alt]="map.title + ' map'"
+                            [view]="panel.view()" (viewChange)="panel.setView($event)" />
           } @else {
             <div class="state">
               <p>This map has no picture yet. Open it in the map editor and save it to create one.</p>
@@ -80,8 +83,18 @@ import { MapViewerComponent } from './map-viewer';
 export class MapPanelComponent {
   readonly panel = inject(MapPanelService);
   private readonly router = inject(Router);
+  private readonly seriesContext = inject(SeriesContextService);
 
   readonly resizing = signal(false);
+
+  constructor() {
+    // Moving to another series brings up that series' maps.
+    effect(() => {
+      const seriesId = this.seriesContext.currentSeriesId();
+      untracked(() => this.panel.follow(seriesId));
+    });
+    inject(DestroyRef).onDestroy(() => this.panel.unfollow());
+  }
 
   /** The map's snapshot, through the same-origin image proxy. */
   readonly imageUrl = computed(() => {
@@ -99,14 +112,18 @@ export class MapPanelComponent {
     void this.router.navigate(['/series', this.panel.seriesId(), 'maps']);
   }
 
+  /** Drags the panel's inner edge: its width at the side, its height along the bottom. */
   startResize(event: PointerEvent): void {
     event.preventDefault();
     const handle = event.currentTarget as HTMLElement;
-    const startX = event.clientX;
-    const startWidth = this.panel.width();
+    const { offsetWidth, offsetHeight } = handle.parentElement!;
+    const atSide = window.innerWidth >= SIDE_PANEL_MIN_WIDTH;
     handle.setPointerCapture(event.pointerId);
     this.resizing.set(true);
-    const move = (e: PointerEvent) => this.panel.setWidth(startWidth + startX - e.clientX);
+    const move = (e: PointerEvent) => {
+      if (atSide) this.panel.setWidth(offsetWidth + event.clientX - e.clientX);
+      else this.panel.setHeight(offsetHeight + event.clientY - e.clientY);
+    };
     const end = () => {
       this.resizing.set(false);
       handle.removeEventListener('pointermove', move);

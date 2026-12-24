@@ -9,7 +9,7 @@ import { EditorReviewService } from '@app/features/chapters/editor-review.servic
 import { AuthFetchService } from '@app/core/services/auth-fetch.service';
 import { SeriesContextService } from '@app/core/services/series-context.service';
 import { UserSettingsService } from '@app/core/services/user-settings.service';
-import { MapPanelService, SIDE_DOCK_MIN_WIDTH } from '@app/features/maps/map-panel.service';
+import { MapPanelService, SIDE_PANEL_MIN_WIDTH } from '@app/features/maps/map-panel.service';
 import { ReadAloudService } from '@app/core/read-aloud/read-aloud.service';
 
 /** Remembers the last active session so a page refresh reopens it. */
@@ -604,7 +604,7 @@ export class QuickChatService {
   /** Opens the map panel, tucking the chat away where it would cover the map. */
   private revealMapPanel(open: () => void): void {
     open();
-    if (window.innerWidth < SIDE_DOCK_MIN_WIDTH) this.minimize();
+    if (window.innerWidth < SIDE_PANEL_MIN_WIDTH) this.minimize();
   }
 
   private addMapToLastAssistantMessage(map: MapPreview): void {
