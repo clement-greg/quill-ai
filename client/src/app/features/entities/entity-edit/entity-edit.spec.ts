@@ -188,6 +188,20 @@ describe('EntityEditComponent read-aloud voice', () => {
     expect(cmp.draft()!.voiceRate).toBeUndefined();
   });
 
+  it('offers aliases for people, places and things, but not the narrator', () => {
+    setup();
+    const showsAliases = (entity: Entity) => {
+      const fixture = TestBed.createComponent(EntityEditComponent);
+      fixture.componentRef.setInput('entity', entity);
+      fixture.detectChanges();
+      return !!fixture.nativeElement.querySelector('.aliases-section');
+    };
+    expect(showsAliases(ENTITY)).toBe(true);
+    expect(showsAliases({ ...ENTITY, type: 'PLACE' })).toBe(true);
+    expect(showsAliases({ ...ENTITY, type: 'THING' })).toBe(true);
+    expect(showsAliases({ ...ENTITY, isNarrator: true })).toBe(false);
+  });
+
   it('hides the tab bar for people, who only have Details', () => {
     setup();
     expect(create(ENTITY).hasLocationTab()).toBe(false);
