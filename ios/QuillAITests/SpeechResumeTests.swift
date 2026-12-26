@@ -71,3 +71,71 @@ final class WordTimelineTests: XCTestCase {
         XCTAssertEqual(words.marks.map(\.location), [0, 4, 15])
     }
 }
+
+/// Reading through a dropped connection.
+final class SpeechRetryTests: XCTestCase {
+    private actor Calls {
+        private(set) var count = 0
+        func next() -> Int { count += 1; return count }
+    }
+
+    func testRetriesADroppedConnectionUntilItIsBack() async throws {
+        let calls = Calls()
+        let result = try await SpeechRetry(delays: [0, 0, 0]).run {
+            if await calls.next() < 3 { throw URLError(.networkConnectionLost) }
+            return "audio"
+        }
+        XCTAssertEqual(result, "audio")
+        let count = await calls.count
+        XCTAssertEqual(count, 3)
+    }
+
+    func testGivesUpAfterTheLastRetryAndAtOnceOnOtherErrors() async {
+        for (error, expected) in [(URLError(.notConnectedToInternet) as Error, 3), (QuillAPIError.unavailable("busy"), 3),
+                                  (QuillAPIError.server("bad voice"), 1), (QuillAPIError.notSignedIn, 1)] {
+            let calls = Calls()
+            do {
+                _ = try await SpeechRetry(delays: [0, 0]).run { () -> String in _ = await calls.next(); throw error }
+                XCTFail("Expected an error")
+            } catch {}
+            let count = await calls.count
+            XCTAssertEqual(count, expected, "\(error)")
+        }
+    }
+
+    /// A failed fetch used to be kept, so every later play failed with it.
+    @MainActor
+    func testPlayWorksAgainAfterTheConnectionIsLost() async throws {
+        let controller = SpeechController()
+        defer { controller.stop() }
+        controller.speechRetry = SpeechRetry(delays: [0])
+        controller.loadSpeech = { _, _, _ in throw URLError(.networkConnectionLost) }
+        var errors: [String] = []
+        controller.onEvent = { if $0["type"] as? String == "error" { errors.append($0["message"] as? String ?? "") } }
+        controller.play(try JSONDecoder().decode(SpeechPlayRequest.self, from: Data("""
+        {"segments": [{"text": "Hello there.", "chapterTitle": "One", "chapterIndex": 0}],
+         "startIndex": 0, "voiceId": "eleven:abc", "rate": 1, "bookTitle": "Book"}
+        """.utf8)))
+        try await wait { controller.state == .paused }
+        XCTAssertTrue(errors.contains { $0.hasPrefix("The voice stopped") }, "\(errors)")
+
+        let calls = Calls()
+        controller.loadSpeech = { _, _, _ in
+            _ = await calls.next()
+            try await Task.sleep(nanoseconds: 60_000_000_000)
+            return Data()
+        }
+        controller.resume()
+        XCTAssertEqual(controller.state, .playing)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let count = await calls.count
+        XCTAssertEqual(count, 1)
+        XCTAssertEqual(controller.state, .playing)
+    }
+
+    @MainActor
+    private func wait(until done: () -> Bool) async throws {
+        for _ in 0..<100 where !done() { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertTrue(done())
+    }
+}

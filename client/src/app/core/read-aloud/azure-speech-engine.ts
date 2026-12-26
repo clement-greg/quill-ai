@@ -1,4 +1,4 @@
-import { isElevenVoice, ReadAloudSegment, ReadAloudVoice, SpeechEngine, SpeechEngineListener, SpeechPlayRequest } from './read-aloud.model';
+import { isElevenVoice, ReadAloudSegment, ReadAloudVoice, SpeechEngine, SpeechEngineListener, SpeechPlayRequest, SpeechUnavailableError } from './read-aloud.model';
 import { splitIntoChunks } from './read-aloud-segments';
 
 /** Fetches a paragraph's audio: MP3 of `text` in `voiceId` at `rate`. */
@@ -22,6 +22,11 @@ const PREMIUM_LOOKAHEAD_CHARS = 500;
 /** Gap after a paragraph, and a longer one after a chapter title. */
 const PARAGRAPH_GAP_MS = 250;
 const TITLE_GAP_MS = 600;
+/** Waits before each retry of a dropped connection or busy server: about half a minute
+ *  in all. (Same as the iPhone app's SpeechRetry.) */
+const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 8000, 8000];
+/** No retry starts after this long, since a request can itself take a while to fail. */
+const RETRY_LIMIT_MS = 90_000;
 
 const NOOP_LISTENER: SpeechEngineListener = { progress: () => {}, state: () => {}, error: () => {} };
 
@@ -245,9 +250,10 @@ export class AzureSpeechEngine implements SpeechEngine {
     if (err instanceof DOMException && err.name === 'AbortError') return;
     this.halt();
     const blocked = err instanceof DOMException && err.name === 'NotAllowedError';
+    const reason = err instanceof TypeError ? 'The network connection was lost.' : err instanceof Error ? err.message : 'unknown error';
     this.listener.error(blocked
       ? 'The browser blocked audio. Press play again.'
-      : `${isElevenVoice(this.pieces[this.piece]?.voiceId) ? 'Premium' : 'Microsoft'} voice stopped: ${err instanceof Error ? err.message : 'unknown error'}`);
+      : `${isElevenVoice(this.pieces[this.piece]?.voiceId) ? 'Premium' : 'Microsoft'} voice stopped: ${reason}${isTransient(err) ? ' Press play to carry on.' : ''}`);
     this.listener.state('paused');
   }
 
@@ -263,7 +269,7 @@ export class AzureSpeechEngine implements SpeechEngine {
       return hit.url;
     }
     const controller = new AbortController();
-    const url = this.source(text, voiceId, rate, controller.signal).then(blob => this.urls.createObjectURL(blob));
+    const url = withRetry(() => this.source(text, voiceId, rate, controller.signal), controller.signal).then(blob => this.urls.createObjectURL(blob));
     // A failed fetch is retried next time rather than cached.
     url.catch(() => { if (this.cache.get(key)?.url === url) this.cache.delete(key); });
     this.cache.set(key, { url, controller });
@@ -284,6 +290,25 @@ export class AzureSpeechEngine implements SpeechEngine {
     entry.controller.abort();
     entry.url.then(u => this.urls.revokeObjectURL(u), () => {});
   }
+}
+
+/** The same request may work once the connection (fetch rejects with a TypeError) or the server is back. */
+function isTransient(err: unknown): boolean {
+  return err instanceof TypeError || err instanceof SpeechUnavailableError;
+}
+
+async function withRetry<T>(request: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  const started = Date.now();
+  for (const delay of RETRY_DELAYS_MS) {
+    try {
+      return await request();
+    } catch (err) {
+      if (!isTransient(err) || Date.now() - started >= RETRY_LIMIT_MS) throw err;
+    }
+    await new Promise(resolve => setTimeout(resolve, delay));
+    signal.throwIfAborted();
+  }
+  return request();
 }
 
 /** The speed a piece is heard at: the reader's times its own, within what the server accepts. */

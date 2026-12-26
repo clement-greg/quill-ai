@@ -3,12 +3,14 @@ import Foundation
 enum QuillAPIError: LocalizedError {
     case notSignedIn
     case server(String)
+    /// The server is busy or restarting: the same request may work shortly.
+    case unavailable(String)
 
     var errorDescription: String? {
         switch self {
         case .notSignedIn:
             return "You're not signed in. Open Quill AI and sign in first."
-        case .server(let message):
+        case .server(let message), .unavailable(let message):
             return message
         }
     }
@@ -131,7 +133,7 @@ enum QuillAPI {
             (data, response) = try await post("/api/speech/synthesize", body: body, token: try await speechTokens.token())
         }
         guard (200..<300).contains(response.statusCode) else {
-            throw QuillAPIError.server(message(from: data, fallback: "Couldn't load the voice."))
+            throw failure(response, data, fallback: "Couldn't load the voice.")
         }
         return data
     }
@@ -201,7 +203,7 @@ enum QuillAPI {
             return nil
         }
         guard response.statusCode == 200 else {
-            throw QuillAPIError.server(message(from: data, fallback: "Quill AI couldn't sign you in."))
+            throw failure(response, data, fallback: "Quill AI couldn't sign you in.")
         }
         let pair = try JSONDecoder().decode(TokenPair.self, from: data)
         SessionStore.save(pair.refreshToken)
@@ -239,6 +241,12 @@ enum QuillAPI {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw QuillAPIError.server("No response from Quill AI.") }
         return (data, http)
+    }
+
+    private static func failure(_ response: HTTPURLResponse, _ data: Data, fallback: String) -> QuillAPIError {
+        let text = message(from: data, fallback: fallback)
+        let status = response.statusCode
+        return status >= 500 || status == 429 || status == 408 ? .unavailable(text) : .server(text)
     }
 
     private static func message(from data: Data, fallback: String) -> String {

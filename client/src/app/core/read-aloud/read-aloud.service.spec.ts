@@ -408,6 +408,20 @@ describe('ReadAloudService', () => {
     expect(svc.error()).toBeNull();
   });
 
+  it('clears an error once reading resumes', () => {
+    const { engine, emit } = fakeEngine();
+    const svc = setup(engine);
+    svc.start(BOOK, { bookTitle: '' });
+    emit().state('playing');
+    emit().error('The voice stopped.');
+    emit().state('paused');
+    expect(svc.error()).toBe('The voice stopped.');
+    svc.playPause();
+    expect(engine.resume).toHaveBeenCalled();
+    emit().state('playing');
+    expect(svc.error()).toBeNull();
+  });
+
   it('is inert without an engine', () => {
     const svc = setup(null);
     expect(svc.supported).toBe(false);

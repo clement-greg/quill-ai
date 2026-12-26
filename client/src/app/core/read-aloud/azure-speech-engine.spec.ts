@@ -1,5 +1,5 @@
 import { AzureSpeechEngine, segmentPieces, withinPremiumBudget } from './azure-speech-engine';
-import { ReadAloudSegment, SpeechEngineListener, SpeechPlayRequest } from './read-aloud.model';
+import { ReadAloudSegment, SpeechEngineListener, SpeechPlayRequest, SpeechUnavailableError } from './read-aloud.model';
 
 const seg = (text: string, blockIndex = 0): ReadAloudSegment =>
   ({ chapterId: 'c', chapterIndex: 0, chapterTitle: 'One', blockIndex, text });
@@ -135,6 +135,48 @@ describe('AzureSpeechEngine', () => {
     engine.resume();
     await flush();
     expect(listener.state).toHaveBeenLastCalledWith('playing');
+  });
+
+  it('retries a dropped connection and keeps reading', async () => {
+    vi.useFakeTimers();
+    let online = false;
+    const { engine, listener, audio } = setup(vi.fn(async (text: string) => {
+      if (!online) throw new TypeError('Failed to fetch');
+      return new Blob([text]);
+    }));
+    engine.play(request());
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(listener.error).not.toHaveBeenCalled();
+    online = true;
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(audio.play).toHaveBeenCalled();
+    expect(listener.error).not.toHaveBeenCalled();
+    expect(listener.state).toHaveBeenLastCalledWith('playing');
+  });
+
+  it('pauses when the connection stays down, and plays again once it is back', async () => {
+    vi.useFakeTimers();
+    const { engine, listener, source, audio } = setup(vi.fn().mockRejectedValue(new SpeechUnavailableError('Busy.')));
+    engine.play(request());
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(listener.error).toHaveBeenCalledWith('Microsoft voice stopped: Busy. Press play to carry on.');
+    expect(listener.state).toHaveBeenLastCalledWith('paused');
+    source.mockResolvedValue(new Blob(['ok']));
+    engine.resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(audio.play).toHaveBeenCalled();
+    expect(listener.state).toHaveBeenLastCalledWith('playing');
+  });
+
+  it('stops retrying when stopped', async () => {
+    vi.useFakeTimers();
+    const { engine, source } = setup(vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    engine.play(request());
+    await vi.advanceTimersByTimeAsync(0);
+    const calls = source.mock.calls.length;
+    engine.stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(source).toHaveBeenCalledTimes(calls);
   });
 
   it('stops, releasing audio', async () => {

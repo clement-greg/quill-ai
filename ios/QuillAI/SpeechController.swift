@@ -89,6 +89,12 @@ final class SpeechController: NSObject {
     private static let azureCacheLimit = 16
     /// Pieces fetched ahead of the one playing.
     private static let azureLookahead = 3
+    /// Fetches a piece's audio (replaced in tests).
+    var loadSpeech: @Sendable (_ text: String, _ voice: String, _ rate: Double) async throws -> Data = {
+        try await QuillAPI.speechAudio(text: $0, voice: $1, rate: $2)
+    }
+    /// How a dropped connection is retried before reading pauses.
+    var speechRetry = SpeechRetry()
 
     override init() {
         super.init()
@@ -181,7 +187,9 @@ final class SpeechController: NSObject {
     /// Where to pick the paragraph back up: the start of the word being spoken,
     /// so it doesn't resume mid-word; else exactly where it stopped.
     private func resumePoint() -> AVAudioFramePosition {
-        guard let word = currentWord() else { return heardFrames() }
+        // Without word timing (online voices), count only audio that finished playing: the
+        // player's clock runs on while it waits for a slow or dropped connection.
+        guard let word = currentWord() else { return playedFrames }
         return WordTimeline.startFrame(of: word, bytesPerFrame: renderBytesPerFrame)
     }
 
@@ -393,10 +401,14 @@ final class SpeechController: NSObject {
                 guard let self, gen == self.generation, !(error is CancellationError) else { return }
                 log.error("Online voice failed: \(error.localizedDescription, privacy: .public)")
                 self.halt()
-                // Play tries this paragraph again.
+                self.engine.pause()
+                // Play tries again from where the sound stopped.
                 self.needsRestart = true
-                self.resumeFrames = 0
-                self.onEvent?(["type": "error", "message": "The voice stopped: \(error.localizedDescription)"])
+                self.resumeFrames = self.playedFrames
+                // Already paused by the reader: nothing stopped that they'd notice.
+                guard self.state == .playing else { return }
+                let hint = SpeechRetry.isTransient(error) ? " Press play to carry on." : ""
+                self.onEvent?(["type": "error", "message": "The voice stopped: \(error.localizedDescription)\(hint)"])
                 self.setState(.paused)
             }
         }
@@ -407,9 +419,18 @@ final class SpeechController: NSObject {
         let rate = Self.isPremium(voice) ? 1 : rate
         let key = "\(voice)|\(rate)|\(text)"
         if let task = azureFetches[key] { return task }
-        let task = Task { try await QuillAPI.speechAudio(text: text, voice: voice, rate: rate) }
+        let load = loadSpeech
+        let retry = speechRetry
+        let task = Task { try await retry.run { try await load(text, voice, rate) } }
         azureFetches[key] = task
         azureFetchOrder.append(key)
+        // Forget a failed fetch, so playing again asks the server again instead of
+        // getting the same failure back.
+        Task { [weak self] in
+            guard case .failure = await task.result, let self, self.azureFetches[key] == task else { return }
+            self.azureFetches[key] = nil
+            self.azureFetchOrder.removeAll { $0 == key }
+        }
         while azureFetchOrder.count > Self.azureCacheLimit {
             azureFetches.removeValue(forKey: azureFetchOrder.removeFirst())
         }
@@ -860,6 +881,36 @@ extension SpeechController: AVSpeechSynthesizerDelegate {
                 me.renderingFinished(generation: me.generation)
             }
         }
+    }
+}
+
+/// Retries a request through a dropped connection or a busy server, waiting
+/// longer each time, for about half a minute.
+struct SpeechRetry: Sendable {
+    /// Seconds before each retry.
+    var delays: [Double] = [1, 2, 4, 8, 8, 8]
+    /// No retry starts after this long, since a request can itself take a minute to time out.
+    var limit: TimeInterval = 90
+
+    func run<T: Sendable>(_ operation: @Sendable () async throws -> T) async throws -> T {
+        let started = Date()
+        for delay in delays {
+            do {
+                return try await operation()
+            } catch where Self.isTransient(error) && Date().timeIntervalSince(started) < limit {
+                log.info("Voice request failed, retrying in \(delay, privacy: .public)s: \(error.localizedDescription, privacy: .public)")
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+        }
+        return try await operation()
+    }
+
+    /// The same request may work once the connection or the server is back.
+    static func isTransient(_ error: Error) -> Bool {
+        if case QuillAPIError.unavailable = error { return true }
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.networkConnectionLost, .notConnectedToInternet, .timedOut, .cannotConnectToHost, .cannotFindHost,
+                .dnsLookupFailed, .secureConnectionFailed, .dataNotAllowed, .callIsActive, .badServerResponse].contains(code)
     }
 }
 

@@ -1,6 +1,6 @@
 import { inject, Injectable, Injector } from '@angular/core';
 import { AuthFetchService } from '@app/core/services/auth-fetch.service';
-import { AZURE_VOICE_PREFIX, isAzureVoice, ReadAloudVoice } from './read-aloud.model';
+import { AZURE_VOICE_PREFIX, isAzureVoice, ReadAloudVoice, SpeechUnavailableError } from './read-aloud.model';
 
 /** What GET /api/speech/voices answers. */
 interface VoicesResponse {
@@ -65,7 +65,8 @@ export class AzureSpeechClient {
     });
     if (!res.ok) {
       const body = await res.json().catch(() => null) as { error?: string } | null;
-      throw new Error(body?.error ?? `The voice failed (${res.status}).`);
+      const message = body?.error ?? `The voice failed (${res.status}).`;
+      throw res.status >= 500 || res.status === 429 || res.status === 408 ? new SpeechUnavailableError(message) : new Error(message);
     }
     return res.blob();
   }
