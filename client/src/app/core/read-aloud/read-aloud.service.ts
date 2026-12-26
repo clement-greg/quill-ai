@@ -144,6 +144,8 @@ export class ReadAloudService {
       progress: index => this.index.set(index),
       state: state => {
         if (state === 'idle' && this.active()) this.finished.set(true);
+        // Reading again after it stopped (from here or the lock screen): the problem has passed.
+        if (state === 'playing' && this.state() === 'paused') this.error.set(null);
         this.state.set(state);
       },
       error: message => this.error.set(message),

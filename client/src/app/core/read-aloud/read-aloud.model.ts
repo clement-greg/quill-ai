@@ -108,6 +108,9 @@ export interface SpeechEngineListener {
 }
 
 /** Where speech actually comes from: the browser or the iPhone app. */
+/** A speech request failed in a way that may pass: the server is busy or restarting. */
+export class SpeechUnavailableError extends Error {}
+
 export interface SpeechEngine {
   readonly kind: 'web' | 'native';
   /** Can speak Microsoft Azure voices (ids starting with AZURE_VOICE_PREFIX). */
