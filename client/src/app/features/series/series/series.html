@@ -92,6 +92,15 @@
                 <span class="recent-chip-sub">{{ item.bookTitle }} · {{ item.seriesTitle }}</span>
               </span>
             </button>
+            <button
+              type="button"
+              class="recent-chip-remove"
+              (click)="removeRecentChapter(item.chapterId, $event)"
+              [attr.aria-label]="'Remove ' + item.chapterTitle + ' from Continue writing'"
+              title="Remove from list"
+            >
+              <mat-icon aria-hidden="true">close</mat-icon>
+            </button>
           </div>
           }
         </div>

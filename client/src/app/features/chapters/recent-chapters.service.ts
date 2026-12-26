@@ -45,4 +45,20 @@ export class RecentChaptersService {
       // Recording is non-critical; leave the existing list untouched on failure.
     }
   }
+
+  /**
+   * Takes a chapter off the list until it is next visited. The chapter itself is
+   * untouched. Rejects, with the list reloaded, if the server could not save it.
+   */
+  async remove(chapterId: string): Promise<void> {
+    this._items.update((items) => items.filter((i) => i.chapterId !== chapterId));
+    try {
+      await firstValueFrom(
+        this.http.delete(`/api/recent-chapters/${encodeURIComponent(chapterId)}`),
+      );
+    } catch (err) {
+      void this.refresh();
+      throw err;
+    }
+  }
 }

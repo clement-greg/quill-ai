@@ -1,6 +1,6 @@
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { VoiceModeService } from '@app/core/native/voice-mode.service';
-import { Component, inject, signal, OnInit, computed, effect } from '@angular/core';
+import { Component, inject, signal, OnInit, computed, effect, Injector, afterNextRender } from '@angular/core';
 
 interface GreetingContext {
   /** First name, or a warm fallback when no name is available. */
@@ -270,6 +270,7 @@ import { MatCardModule } from '@angular/material/card';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatListModule } from '@angular/material/list';
 import { MatSelectModule } from '@angular/material/select';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatChipsModule } from '@angular/material/chips';
 import { TextFieldModule } from '@angular/cdk/text-field';
@@ -313,6 +314,8 @@ export class SeriesComponent implements OnInit {
   private router = inject(Router);
   private recentChaptersService = inject(RecentChaptersService);
   private headerService = inject(HeaderService);
+  private snackBar = inject(MatSnackBar);
+  private injector = inject(Injector);
   private http = inject(HttpClient);
   readonly userSettings = inject(UserSettingsService);
   private tasksService = inject(TasksService);
@@ -353,6 +356,71 @@ export class SeriesComponent implements OnInit {
 
   toggleChapters(): void {
     this.showAllChapters.update((v) => !v);
+  }
+
+  /** Chips currently animating out, so a second click on one does nothing. */
+  private readonly leavingChips = new Set<HTMLElement>();
+
+  /**
+   * Takes a chapter off "Continue writing"; opening it again brings it back.
+   * The chip animates out first, then the remaining chips slide into place.
+   */
+  async removeRecentChapter(chapterId: string, event: Event): Promise<void> {
+    const chip = (event.currentTarget as HTMLElement).closest<HTMLElement>('.recent-chapter-chip')!;
+    const list = chip.parentElement!;
+    if (this.leavingChips.has(chip)) return;
+    this.leavingChips.add(chip);
+
+    const animate = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (animate) {
+      await chip
+        .animate(
+          { opacity: [1, 0], transform: ['scale(1)', 'scale(0.85)'] },
+          { duration: 180, easing: 'ease-in', fill: 'forwards' },
+        )
+        .finished.catch(() => undefined);
+    }
+
+    const before = new Map(
+      Array.from(list.children, (el) => [el, el.getBoundingClientRect()] as const),
+    );
+    // Updates the list right away; the promise only tracks the server save.
+    const saved = this.recentChaptersService.remove(chapterId);
+    if (animate) {
+      afterNextRender({ read: () => this.slideChips(list, before) }, { injector: this.injector });
+    }
+
+    try {
+      await saved;
+    } catch {
+      this.snackBar.open('The chapter could not be removed from the list.', 'Dismiss', { duration: 5000 });
+    } finally {
+      this.leavingChips.delete(chip);
+    }
+  }
+
+  /** Moves each chip from its old position to its new one, and fades in new chips. */
+  private slideChips(list: HTMLElement, before: Map<Element, DOMRect>): void {
+    const timing = { duration: 240, easing: 'cubic-bezier(0.2, 0, 0, 1)' };
+    const chips = (Array.from(list.children) as HTMLElement[]).filter(
+      (el) => !this.leavingChips.has(el),
+    );
+    // Drop slides still running from an earlier removal before measuring; `before`
+    // already includes how far they had got.
+    for (const el of chips) el.getAnimations().forEach((a) => a instanceof CSSTransition || a.cancel());
+    for (const el of chips) {
+      const from = before.get(el);
+      if (!from) {
+        el.animate({ opacity: [0, 1], transform: ['scale(0.85)', 'scale(1)'] }, timing);
+        continue;
+      }
+      const to = el.getBoundingClientRect();
+      const dx = from.left - to.left;
+      const dy = from.top - to.top;
+      if (dx || dy) {
+        el.animate({ transform: [`translate(${dx}px, ${dy}px)`, 'none'] }, timing);
+      }
+    }
   }
 
   readonly featureLinks = [

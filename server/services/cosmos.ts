@@ -14,7 +14,7 @@ const standardContainerDefs = [
   // fixed well-known id, e.g. { id: 'content-filter', terms: string[] }.
   { id: 'app-settings', partitionKey: { paths: ['/id'] } },
   // Append-only log of chapter visits, partitioned per user. One insert per
-  // visit — never updated or deleted. The "Continue writing" list is derived by
+  // visit (or removal from the list) — never updated or deleted. The "Continue writing" list is derived by
   // querying this log newest-first and taking the most recent distinct chapters.
   { id: 'chapter-visits', partitionKey: { paths: ['/userSub'] } },
   { id: 'series', partitionKey: { paths: ['/id'] } },

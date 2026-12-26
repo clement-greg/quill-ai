@@ -15,22 +15,46 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
   try {
     const user = req.user!;
     const container = getContainer('chapter-visits');
-    const { resources } = await container.items
+    const { resources: visits } = await container.items
       .query<ChapterVisit>({
         query:
-          'SELECT * FROM c WHERE c.userSub = @sub ORDER BY c.visitedAt DESC OFFSET 0 LIMIT @limit',
+          'SELECT TOP @limit * FROM c WHERE c.userSub = @sub AND (NOT IS_DEFINED(c.removed) OR c.removed = false) ORDER BY c.visitedAt DESC',
         parameters: [
           { name: '@sub', value: user.sub },
           { name: '@limit', value: SCAN_LIMIT },
         ],
       })
       .fetchAll();
+    if (visits.length === 0) {
+      res.json([]);
+      return;
+    }
+
+    // Removals are read separately so they never use up the scan limit, which
+    // would push older chapters off the list. Only those at least as new as the
+    // oldest scanned visit can hide anything.
+    const { resources: removals } = await container.items
+      .query<ChapterVisit>({
+        query:
+          'SELECT * FROM c WHERE c.userSub = @sub AND c.removed = true AND c.visitedAt >= @oldest',
+        parameters: [
+          { name: '@sub', value: user.sub },
+          { name: '@oldest', value: visits[visits.length - 1].visitedAt },
+        ],
+      })
+      .fetchAll();
+    const removedAt = new Map<string, number>();
+    for (const r of removals) {
+      removedAt.set(r.chapterId, Math.max(r.visitedAt, removedAt.get(r.chapterId) ?? 0));
+    }
 
     const seen = new Set<string>();
     const recent: RecentChapter[] = [];
-    for (const v of resources) {
+    for (const v of visits) {
       if (seen.has(v.chapterId)) continue;
       seen.add(v.chapterId);
+      // Removed since its last visit: hidden until the chapter is visited again.
+      if ((removedAt.get(v.chapterId) ?? 0) >= v.visitedAt) continue;
       recent.push({
         chapterId: v.chapterId,
         chapterTitle: v.chapterTitle,
@@ -77,6 +101,29 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
   } catch (err) {
     console.error('[recent-chapters] POST error:', err);
     res.status(500).json({ error: 'Failed to record chapter visit' });
+  }
+});
+
+// DELETE /api/recent-chapters/:chapterId — take a chapter off the list. Inserts
+// a removal row rather than deleting visits, so the log stays append-only.
+router.delete('/:chapterId', async (req: Request<{ chapterId: string }>, res: Response): Promise<void> => {
+  try {
+    const removal: ChapterVisit = {
+      id: randomUUID(),
+      userSub: req.user!.sub,
+      chapterId: req.params.chapterId,
+      chapterTitle: '',
+      bookTitle: '',
+      seriesTitle: '',
+      visitedAt: Date.now(),
+      removed: true,
+    };
+
+    await getContainer('chapter-visits').items.create(removal);
+    res.status(204).end();
+  } catch (err) {
+    console.error('[recent-chapters] DELETE error:', err);
+    res.status(500).json({ error: 'Failed to remove recent chapter' });
   }
 });
 
