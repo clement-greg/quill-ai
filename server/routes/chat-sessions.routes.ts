@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { AzureOpenAI } from 'openai';
 import { randomUUID } from 'crypto';
 import config from '../config';
-import { chatModelFor, modelFor } from '../services/ai-models';
+import { chatModelFor, deploymentsToTry, isRateLimitError, modelFor } from '../services/ai-models';
 import { getContainer } from '../services/cosmos';
 import { withOwnerFilter } from '../middleware/owner-guard';
 import {
@@ -421,6 +421,20 @@ interface ResponseOutputItem {
 }
 
 /**
+ * The conversation so far in a form another deployment accepts: reasoning items
+ * belong to the model that produced them, and item ids tie a tool call to that
+ * reasoning, so both are dropped.
+ */
+function withoutModelState(input: unknown[]): unknown[] {
+  return input
+    .filter(item => (item as ResponseOutputItem).type !== 'reasoning')
+    .map(item => {
+      const { id: _id, ...rest } = item as Record<string, unknown>;
+      return rest;
+    });
+}
+
+/**
  * Streams a chat turn as SSE: `{content}` deltas, then a `{sources}` event for
  * any cited chapters, then `[DONE]`. Assumes SSE headers are flushed.
  *
@@ -431,6 +445,10 @@ interface ResponseOutputItem {
  * tool, its result is fed back and the model is re-invoked until it produces a
  * final text answer. Tools may also stream side-effect events to the client
  * (e.g. a navigation instruction). Without tools this is a plain streamed turn.
+ *
+ * A turn that is rate limited before producing any text is retried on the next
+ * chat deployment. The limit often arrives as an event inside a 200 stream, which
+ * the OpenAI client's own retries never see.
  */
 async function streamChatResponse(
   res: ChatSink,
@@ -442,7 +460,9 @@ async function streamChatResponse(
 ): Promise<void> {
   // The running conversation; grows as each turn's output items (reasoning and
   // tool calls) and the tool results are appended.
-  const input: unknown[] = [{ role: 'system', content: systemPrompt }, ...messages];
+  let input: unknown[] = [{ role: 'system', content: systemPrompt }, ...messages];
+  // Deployments still available to this reply; the first is the one in use.
+  const deployments = deploymentsToTry(model);
   const toolDefinitions = tools ? Object.values(tools).map(t => toResponsesTool(t.definition)) : undefined;
   // Lottie URL to emit after the model's final text response (set when a tool with successLottie succeeds).
   let pendingLottie: string | null = null;
@@ -467,27 +487,37 @@ async function streamChatResponse(
             'so the author can point you somewhere better. Do not invent details.',
         });
       }
-      const stream = await client.responses.create({
-        model,
-        input: input as never,
-        ...(toolDefinitions && !isFinalTurn ? { tools: toolDefinitions } : {}),
-        stream: true,
-      });
-
       let answer = '';
       let output: ResponseOutputItem[] = [];
-      for await (const event of stream) {
-        if (event.type === 'response.output_text.delta') {
-          answer += event.delta;
-          res.write(`data: ${JSON.stringify({ content: event.delta })}\n\n`);
-        } else if (event.type === 'response.completed' || event.type === 'response.incomplete') {
-          output = event.response.output as ResponseOutputItem[];
-        } else if (event.type === 'response.failed') {
-          throw Object.assign(new Error(event.response.error?.message ?? 'Response failed'), {
-            code: event.response.error?.code,
+      for (;;) {
+        try {
+          const stream = await client.responses.create({
+            model: deployments[0],
+            input: input as never,
+            ...(toolDefinitions && !isFinalTurn ? { tools: toolDefinitions } : {}),
+            stream: true,
           });
-        } else if (event.type === 'error') {
-          throw Object.assign(new Error(event.message), { code: event.code });
+          for await (const event of stream) {
+            if (event.type === 'response.output_text.delta') {
+              answer += event.delta;
+              res.write(`data: ${JSON.stringify({ content: event.delta })}\n\n`);
+            } else if (event.type === 'response.completed' || event.type === 'response.incomplete') {
+              output = event.response.output as ResponseOutputItem[];
+            } else if (event.type === 'response.failed') {
+              throw Object.assign(new Error(event.response.error?.message ?? 'Response failed'), {
+                code: event.response.error?.code,
+              });
+            } else if (event.type === 'error') {
+              throw Object.assign(new Error(event.message), { code: event.code });
+            }
+          }
+          break;
+        } catch (err) {
+          // Once text has reached the author a retry would repeat it.
+          if (!isRateLimitError(err) || answer || deployments.length === 1) throw err;
+          console.warn('[chat] %s is rate limited; retrying on %s', deployments[0], deployments[1]);
+          deployments.shift();
+          input = withoutModelState(input);
         }
       }
 
@@ -532,7 +562,9 @@ async function streamChatResponse(
     const isContentFilter = (err as { code?: string })?.code === 'content_filter';
     const errorMessage = isContentFilter
       ? 'Your request was blocked by the content filter. Try rephrasing.'
-      : 'AI error occurred';
+      : isRateLimitError(err)
+        ? 'The AI service is busy right now. Wait a minute and try again.'
+        : 'AI error occurred';
     res.write(`data: ${JSON.stringify({ error: errorMessage })}\n\n`);
   } finally {
     res.end();
