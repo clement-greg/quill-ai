@@ -40,6 +40,23 @@ export function deploymentFor(key: AiModelKey): string {
   }
 }
 
+/**
+ * Deployments to try for a call, in order: the one asked for, then the other
+ * chat tiers from cheapest up. Each deployment has its own token-per-minute
+ * quota, and other apps can share it, so one tier being exhausted says nothing
+ * about the rest.
+ */
+export function deploymentsToTry(model: string): string[] {
+  const { lowModel, midModel, highModel } = config.foundry;
+  return [...new Set([model, ...[lowModel, midModel, highModel].filter(Boolean)])];
+}
+
+/** Whether an AI error is the deployment being over its rate limit. */
+export function isRateLimitError(err: unknown): boolean {
+  const { status, code } = (err ?? {}) as { status?: number; code?: string | null };
+  return status === 429 || code === 'rate_limit_exceeded' || code === 'too_many_requests';
+}
+
 /** Drops cached picks so the next call re-reads them, e.g. after a settings save. */
 export function invalidateAiModelSettings(user?: AiModelUser): void {
   if (!user) {

@@ -29,6 +29,7 @@ jest.mock('openai', () => {
   return { AzureOpenAI: jest.fn(() => ({ responses: { create } })), __create: create };
 });
 
+import config from '../config';
 import chatSessionRoutes, { createAnswerCollector, parseVoiceConversation, toSpokenText } from './chat-sessions.routes';
 import { makeTestApp, USER_A } from '../testing/test-app';
 
@@ -137,6 +138,81 @@ describe('POST /voice', () => {
     const res = await request(app).post('/api/chat-sessions/voice').set('x-test-user', USER_A).send({ question: 'hi' });
     expect(res.status).toBe(502);
     expect(res.body.error).toBe('AI error occurred');
+  });
+});
+
+describe('rate limits', () => {
+  async function* limitedStream(textFirst?: string) {
+    if (textFirst) yield { type: 'response.output_text.delta', delta: textFirst };
+    yield { type: 'error', code: 'rate_limit_exceeded', message: 'exceeded token rate limit' };
+  }
+  const ask = () =>
+    request(app).post('/api/chat-sessions/voice').set('x-test-user', USER_A).send({ question: 'find my bandaids thought' });
+  const modelsUsed = () => create.mock.calls.map(c => c[0].model);
+  const original = { ...config.foundry };
+
+  beforeEach(() => {
+    Object.assign(config.foundry, { lowModel: 'dep-luna', midModel: 'dep-terra', highModel: 'dep-sol' });
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => Object.assign(config.foundry, original));
+
+  it('answers from the next deployment when the limit arrives inside the stream', async () => {
+    create.mockResolvedValueOnce(limitedStream()).mockResolvedValueOnce(textStream('Found it.'));
+    const res = await ask();
+    expect(res.body.answer).toBe('Found it.');
+    expect(modelsUsed()).toEqual(['dep-luna', 'dep-terra']);
+  });
+
+  it('falls back when the request itself is refused with a 429', async () => {
+    create.mockRejectedValueOnce(Object.assign(new Error('429'), { status: 429 })).mockResolvedValueOnce(textStream('Found it.'));
+    expect((await ask()).body.answer).toBe('Found it.');
+  });
+
+  it('keeps tool results but not model-specific state when switching mid-answer', async () => {
+    create
+      .mockResolvedValueOnce((async function* () {
+        yield {
+          type: 'response.completed',
+          response: {
+            output: [
+              { type: 'reasoning', id: 'rs_1' },
+              { type: 'function_call', id: 'fc_1', call_id: 'c1', name: 'find_thoughts', arguments: '{"query":"bandaids"}' },
+            ],
+          },
+        };
+      })())
+      .mockResolvedValueOnce(limitedStream())
+      .mockResolvedValueOnce(textStream('Found it.'));
+    expect((await ask()).body.answer).toBe('Found it.');
+
+    expect(modelsUsed()).toEqual(['dep-luna', 'dep-luna', 'dep-terra']);
+    expect(searchThoughts).toHaveBeenCalledTimes(1);
+    const input = create.mock.calls[2][0].input as Record<string, unknown>[];
+    expect(input.some(i => i['type'] === 'reasoning')).toBe(false);
+    expect(input.find(i => i['type'] === 'function_call')).toEqual({
+      type: 'function_call', call_id: 'c1', name: 'find_thoughts', arguments: '{"query":"bandaids"}',
+    });
+    expect(input.at(-1)).toMatchObject({ type: 'function_call_output', call_id: 'c1' });
+  });
+
+  it('says the service is busy once every deployment is limited', async () => {
+    create.mockImplementation(async () => limitedStream());
+    const res = await ask();
+    expect(res.status).toBe(502);
+    expect(res.body.error).toMatch(/busy/);
+    expect(modelsUsed()).toEqual(['dep-luna', 'dep-terra', 'dep-sol']);
+  });
+
+  it('does not retry after text has been sent, or for other errors', async () => {
+    create.mockResolvedValueOnce(limitedStream('Partial'));
+    await ask();
+    expect(create).toHaveBeenCalledTimes(1);
+
+    create.mockReset();
+    create.mockRejectedValueOnce(new Error('model down'));
+    expect((await ask()).body.error).toBe('AI error occurred');
+    expect(create).toHaveBeenCalledTimes(1);
   });
 });
 
