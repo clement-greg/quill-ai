@@ -1,18 +1,11 @@
 import { Router, Request, Response } from 'express';
-import { AzureOpenAI } from 'openai';
-import config from '../config';
+import { AI_BUSY_MESSAGE, isRateLimitError, streamChatCompletion } from '../services/ai-client';
 import { modelFor } from '../services/ai-models';
 import { getContainer } from '../services/cosmos';
 import { Entity } from '../../shared/models/entity.model';
 import { buildChapterContextPrompt } from '../services/chapter-ai-context';
 
 const router = Router();
-
-const client = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 // POST /general — generic inline AI assist (for notes, etc.) with optional series context
 router.post('/general', async (req: Request, res: Response) => {
@@ -57,21 +50,17 @@ router.post('/general', async (req: Request, res: Response) => {
   res.flushHeaders();
 
   try {
-    const stream = await client.chat.completions.create({
+    const stream = streamChatCompletion({
       model: await modelFor(req.user, 'editorInsert'),
       messages: [
         { role: 'system', content: systemPrompt },
         ...messages,
       ],
       max_completion_tokens: 2048,
-      stream: true,
     });
 
-    for await (const chunk of stream) {
-      const delta = chunk.choices[0]?.delta?.content;
-      if (delta) {
-        res.write(`data: ${JSON.stringify({ content: delta })}\n\n`);
-      }
+    for await (const delta of stream) {
+      res.write(`data: ${JSON.stringify({ content: delta })}\n\n`);
     }
     res.write('data: [DONE]\n\n');
   } catch (err) {
@@ -79,7 +68,7 @@ router.post('/general', async (req: Request, res: Response) => {
     const isContentFilter = (err as { code?: string })?.code === 'content_filter';
     const errorMessage = isContentFilter
       ? 'Your request was blocked by the content filter. Try rephrasing.'
-      : 'AI error occurred';
+      : isRateLimitError(err) ? AI_BUSY_MESSAGE : 'AI error occurred';
     res.write(`data: ${JSON.stringify({ error: errorMessage })}\n\n`);
   } finally {
     res.end();
@@ -176,21 +165,17 @@ router.post('/:chapterId', async (req: Request, res: Response) => {
   res.flushHeaders();
 
   try {
-    const stream = await client.chat.completions.create({
+    const stream = streamChatCompletion({
       model: await modelFor(req.user, 'editorInsert'),
       messages: [
         { role: 'system', content: systemPrompt },
         ...messages,
       ],
       max_completion_tokens: 2048,
-      stream: true,
     });
 
-    for await (const chunk of stream) {
-      const delta = chunk.choices[0]?.delta?.content;
-      if (delta) {
-        res.write(`data: ${JSON.stringify({ content: delta })}\n\n`);
-      }
+    for await (const delta of stream) {
+      res.write(`data: ${JSON.stringify({ content: delta })}\n\n`);
     }
 
     res.write('data: [DONE]\n\n');
@@ -199,7 +184,7 @@ router.post('/:chapterId', async (req: Request, res: Response) => {
     const isContentFilter = (err as { code?: string })?.code === 'content_filter';
     const errorMessage = isContentFilter
       ? 'Your request was blocked by the content filter. Try rephrasing.'
-      : 'AI error occurred';
+      : isRateLimitError(err) ? AI_BUSY_MESSAGE : 'AI error occurred';
     res.write(`data: ${JSON.stringify({ error: errorMessage })}\n\n`);
   } finally {
     res.end();

@@ -1,6 +1,5 @@
 import { Request } from 'express';
-import { AzureOpenAI } from 'openai';
-import config from '../config';
+import { createChatCompletion } from './ai-client';
 import { getContainer } from './cosmos';
 import { searchChapterChunks } from './chapter-chunks';
 import { ensureChapterSummary } from './chapter-summary';
@@ -292,12 +291,6 @@ export async function buildChapterContext(
   return { contextText: sections.length ? sections.join('\n\n') : '', chapterTitle };
 }
 
-const beatSheetClient = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
-
 /**
  * Stage 1 of drafting: turn the assembled context into a short, ordered scene
  * beat sheet. This is structure, not prose, so it defaults to Luna, and it
@@ -311,7 +304,7 @@ export async function generateChapterBeatSheet(
   model: string,
 ): Promise<string | null> {
   try {
-    const response = await beatSheetClient.chat.completions.create({
+    const response = await createChatCompletion({
       model,
       messages: [
         {

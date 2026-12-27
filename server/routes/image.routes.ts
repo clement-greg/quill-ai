@@ -1,17 +1,10 @@
 import { Router, Request, Response } from 'express';
-import { AzureOpenAI } from 'openai';
-import config from '../config';
+import { createChatCompletion } from '../services/ai-client';
 import { modelFor } from '../services/ai-models';
 import { downloadBlob } from '../services/storage';
 import { generateImage } from '../services/image-generation';
 import { sanitizeForModeration } from '../services/content-sanitize';
 import { parseRange } from '../services/http-range';
-
-const aiClient = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 const router = Router();
 
@@ -68,7 +61,7 @@ function isContentFilterError(err: unknown): boolean {
 }
 
 async function requestImagePrompt(userContent: string, model: string): Promise<string> {
-  const completion = await aiClient.chat.completions.create({
+  const completion = await createChatCompletion({
     model,
     messages: [
       { role: 'system', content: SUGGEST_PROMPT_SYSTEM_PROMPT },
@@ -94,12 +87,13 @@ function isOutputLimitError(err: unknown): boolean {
 /**
  * Cheap probe to check whether a passage alone would be blocked by the content
  * filter, without paying for a full completion.
- * Must use the same model as the real call — Azure content filters are
- * configured per deployment, so a probe on another one proves nothing.
+ * Asks for the same model as the real call, since Azure content filters are
+ * configured per deployment. Under a rate limit both may fall back to another
+ * tier, which is safe only while the chat tiers share one filter policy.
  */
 async function isPromptSafe(input: string, model: string): Promise<boolean> {
   try {
-    await aiClient.chat.completions.create({
+    await createChatCompletion({
       model,
       messages: [{ role: 'user', content: input }],
       max_completion_tokens: PROBE_MAX_TOKENS,

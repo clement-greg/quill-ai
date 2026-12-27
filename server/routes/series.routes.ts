@@ -1,16 +1,9 @@
 import { Router, Request, Response } from 'express';
-import { AzureOpenAI } from 'openai';
-import config from '../config';
+import { createChatCompletion } from '../services/ai-client';
 import { modelFor } from '../services/ai-models';
 import { getContainer } from '../services/cosmos';
 import { Series } from '../../shared/models/series.model';
 import { readOwnedItem, readAccessibleItem } from '../middleware/owner-guard';
-
-const aiClient = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 const router = Router();
 const container = getContainer('series');
@@ -264,7 +257,7 @@ router.post('/:id/generate-system-prompt', async (req: Request, res: Response) =
       `Return only the system prompt text — no explanations, no preamble.\n\n` +
       `Basic description: ${basicPrompt}`;
 
-    const completion = await aiClient.chat.completions.create({
+    const completion = await createChatCompletion({
       model: await modelFor(req.user, 'seriesPrompt'),
       messages: [{ role: 'user', content: metaPrompt }],
     });

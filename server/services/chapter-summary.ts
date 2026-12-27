@@ -1,17 +1,10 @@
 import { createHash } from 'crypto';
-import { AzureOpenAI } from 'openai';
-import config from '../config';
+import { createChatCompletion } from './ai-client';
 import { getContainer } from './cosmos';
 import { sanitizeForModeration } from './content-sanitize';
 import { Chapter } from '../../shared/models/chapter.model';
 import { modelKeyFor } from '../../shared/models/ai-model.model';
 import { deploymentFor, modelFor } from './ai-models';
-
-const client = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 const SUMMARY_SYSTEM_PROMPT =
   'You summarize a single chapter of a novel for use as a continuity reference while ' +
@@ -47,7 +40,7 @@ function isContentFilterError(err: unknown): boolean {
 }
 
 async function requestSummary(input: string, model: string): Promise<string | null> {
-  const response = await client.chat.completions.create({
+  const response = await createChatCompletion({
     model,
     messages: [
       { role: 'system', content: SUMMARY_SYSTEM_PROMPT },
@@ -74,12 +67,13 @@ function isOutputLimitError(err: unknown): boolean {
 /**
  * Cheap probe to check whether a prompt alone would be blocked by the content
  * filter, without paying for a full completion.
- * Must use the same deployment as the real call — Azure content filters are
- * configured per deployment, so a probe on another one proves nothing.
+ * Asks for the same model as the real call, since Azure content filters are
+ * configured per deployment. Under a rate limit both may fall back to another
+ * tier, which is safe only while the chat tiers share one filter policy.
  */
 async function isPromptSafe(input: string, model: string): Promise<boolean> {
   try {
-    await client.chat.completions.create({
+    await createChatCompletion({
       model,
       messages: [{ role: 'user', content: input }],
       max_completion_tokens: PROBE_MAX_TOKENS,

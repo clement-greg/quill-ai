@@ -1,7 +1,6 @@
 import { Router, Request, Response } from 'express';
-import { AzureOpenAI } from 'openai';
 import { randomUUID } from 'crypto';
-import config from '../config';
+import { createChatCompletion } from '../services/ai-client';
 import { modelFor } from '../services/ai-models';
 import {
   FactCheckCategory,
@@ -12,12 +11,6 @@ import {
 import { GroundedVerdict, groundClaims, isSearchGroundingEnabled } from '../services/google-search-grounding';
 
 const router = Router();
-
-const client = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 /**
  * Most a single extraction pass is asked to read. A chapter longer than this is
@@ -297,7 +290,7 @@ router.post('/', async (req: Request, res: Response) => {
     const positionNote = segments.length > 1
       ? `This is part ${index + 1} of ${segments.length} of one chapter. Check only the prose below; it may begin or end mid-scene.\n\n`
       : '';
-    const completion = await client.chat.completions.create({
+    const completion = await createChatCompletion({
       model,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },

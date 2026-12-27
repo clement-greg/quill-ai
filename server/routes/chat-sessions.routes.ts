@@ -1,8 +1,7 @@
 import { Router, Request, Response } from 'express';
-import { AzureOpenAI } from 'openai';
 import { randomUUID } from 'crypto';
-import config from '../config';
-import { chatModelFor, deploymentsToTry, isRateLimitError, modelFor } from '../services/ai-models';
+import { AI_BUSY_MESSAGE, aiClient, createChatCompletion, deploymentsToTry, isRateLimitError, logFallback } from '../services/ai-client';
+import { chatModelFor, modelFor } from '../services/ai-models';
 import { getContainer } from '../services/cosmos';
 import { withOwnerFilter } from '../middleware/owner-guard';
 import {
@@ -55,12 +54,6 @@ interface ChatTool {
 }
 
 const router = Router();
-
-const client = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 const BASE_SYSTEM_PROMPT =
   'You are Quill Assistant, a helpful writing assistant. If the user asks your name, respond that you are Quill Assistant. Help the author with their creative writing, worldbuilding, character development, plot structure, dialogue, and any other writing-related questions. Format responses using markdown where appropriate.';
@@ -491,7 +484,7 @@ async function streamChatResponse(
       let output: ResponseOutputItem[] = [];
       for (;;) {
         try {
-          const stream = await client.responses.create({
+          const stream = await aiClient(deployments.length > 1).responses.create({
             model: deployments[0],
             input: input as never,
             ...(toolDefinitions && !isFinalTurn ? { tools: toolDefinitions } : {}),
@@ -515,7 +508,7 @@ async function streamChatResponse(
         } catch (err) {
           // Once text has reached the author a retry would repeat it.
           if (!isRateLimitError(err) || answer || deployments.length === 1) throw err;
-          console.warn('[chat] %s is rate limited; retrying on %s', deployments[0], deployments[1]);
+          logFallback(deployments[0]!, deployments[1]!);
           deployments.shift();
           input = withoutModelState(input);
         }
@@ -563,7 +556,7 @@ async function streamChatResponse(
     const errorMessage = isContentFilter
       ? 'Your request was blocked by the content filter. Try rephrasing.'
       : isRateLimitError(err)
-        ? 'The AI service is busy right now. Wait a minute and try again.'
+        ? AI_BUSY_MESSAGE
         : 'AI error occurred';
     res.write(`data: ${JSON.stringify({ error: errorMessage })}\n\n`);
   } finally {
@@ -914,7 +907,7 @@ async function generateChapterContent(bookId: string, title: string, description
     'Do not include HTML, markdown, or a chapter title heading — write only narrative content.';
 
   try {
-    const response = await client.chat.completions.create({
+    const response = await createChatCompletion({
       model: await modelFor(req.user, 'chapterDraft'),
       messages: [
         { role: 'system', content: systemPrompt },
@@ -1925,7 +1918,7 @@ export function getDescribeEntityTool(req: Request): ChatTool {
           (picture ? 'Profile picture attached.' : 'No profile picture is available — describe from the record only.') +
           (instructions ? `\n\nAuthor's instructions: ${instructions}` : '');
         try {
-          const completion = await client.chat.completions.create({
+          const completion = await createChatCompletion({
             model,
             messages: [
               { role: 'system', content: DESCRIBE_ENTITY_SYSTEM_PROMPT },
@@ -3537,7 +3530,7 @@ router.post('/:id/name', async (req: Request, res: Response) => {
   }
 
   try {
-    const response = await client.chat.completions.create({
+    const response = await createChatCompletion({
       model: await modelFor(req.user, 'titles'),
       messages: [
         {

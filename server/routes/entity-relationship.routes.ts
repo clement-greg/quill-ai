@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
 import { randomUUID } from 'crypto';
-import { AzureOpenAI } from 'openai';
 import { getContainer } from '../services/cosmos';
 import {
   EntityRelationship,
@@ -14,7 +13,7 @@ import {
 import { Entity } from '../../shared/models/entity.model';
 import { Chapter } from '../../shared/models/chapter.model';
 import { withOwnerFilter, readOwnedItem } from '../middleware/owner-guard';
-import config from '../config';
+import { createChatCompletion } from '../services/ai-client';
 import { modelFor } from '../services/ai-models';
 
 const router = Router();
@@ -22,12 +21,6 @@ const relationshipContainer = getContainer('entity-relationships');
 const layoutContainer = getContainer('diagram-layouts');
 const entitiesContainer = getContainer('entities');
 const chaptersContainer = getContainer('chapters');
-
-const aiClient = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 const VALID_RELATIONSHIP_TYPES = new Set<RelationshipType>([
   'parent', 'child', 'sibling', 'spouse', 'friend', 'enemy',
@@ -186,7 +179,7 @@ router.post('/extract-from-chapter', async (req: Request, res: Response) => {
       text.slice(0, MAX_EXTRACTION_CHARS),
     ].join('\n');
 
-    const completion = await aiClient.chat.completions.create({
+    const completion = await createChatCompletion({
       model: await modelFor(req.user, 'chapterAnalysis'),
       messages: [
         { role: 'system', content: RELATIONSHIP_EXTRACTION_PROMPT },
