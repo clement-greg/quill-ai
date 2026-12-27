@@ -1,18 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { randomUUID } from 'crypto';
-import { AzureOpenAI } from 'openai';
 import { getContainer } from '../services/cosmos';
-import config from '../config';
+import { createChatCompletion } from '../services/ai-client';
 import { modelFor } from '../services/ai-models';
 import { FolderNote } from '../../shared/models/folder-note.model';
 
 const router = Router();
-
-const client = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 /** Strip HTML tags and return the first non-empty paragraph of plain text. */
 function extractFirstParagraph(html: string): string {
@@ -30,7 +23,7 @@ function extractFirstParagraph(html: string): string {
 /** Call the LLM to produce a short name for the note. */
 async function generateNoteName(firstParagraph: string, model: string): Promise<string> {
   try {
-    const completion = await client.chat.completions.create({
+    const completion = await createChatCompletion({
       model,
       messages: [
         {

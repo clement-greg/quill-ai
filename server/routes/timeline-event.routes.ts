@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
 import { randomUUID } from 'crypto';
-import { AzureOpenAI } from 'openai';
 import { getContainer } from '../services/cosmos';
 import {
   TimelineEvent,
@@ -19,19 +18,13 @@ import {
   indexTimelineEvent,
   deleteTimelineEventChunk,
 } from '../services/timeline-event-chunks';
-import config from '../config';
+import { createChatCompletion } from '../services/ai-client';
 import { modelFor } from '../services/ai-models';
 
 const router = Router();
 const container = getContainer('timeline-events');
 const entitiesContainer = getContainer('entities');
 const chaptersContainer = getContainer('chapters');
-
-const aiClient = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 // GET all timeline events for an entity, in relative order
 router.get('/entity/:entityId', async (req: Request, res: Response) => {
@@ -349,7 +342,7 @@ router.post('/extract-from-chapter', async (req: Request, res: Response) => {
       text.slice(0, MAX_EXTRACTION_CHARS),
     ].join('\n');
 
-    const completion = await aiClient.chat.completions.create({
+    const completion = await createChatCompletion({
       model: await modelFor(req.user, 'chapterAnalysis'),
       messages: [
         { role: 'system', content: EXTRACTION_SYSTEM_PROMPT },
@@ -575,7 +568,7 @@ router.get('/places/autocomplete', async (req: Request, res: Response) => {
     return;
   }
   try {
-    const completion = await aiClient.chat.completions.create({
+    const completion = await createChatCompletion({
       model: await modelFor(req.user, 'placeSuggestions'),
       messages: [
         {

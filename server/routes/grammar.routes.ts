@@ -1,15 +1,8 @@
 import { Router, Request, Response } from 'express';
-import { AzureOpenAI } from 'openai';
-import config from '../config';
+import { createChatCompletion } from '../services/ai-client';
 import { modelFor } from '../services/ai-models';
 
 const router = Router();
-
-const client = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 interface GrammarError {
   text: string;
@@ -69,7 +62,7 @@ router.post('/check', async (req: Request, res: Response) => {
     : trimmedText;
 
   try {
-    const completion = await client.chat.completions.create({
+    const completion = await createChatCompletion({
       model: await modelFor(req.user, 'writingScan'),
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },

@@ -1,17 +1,6 @@
-import { AzureOpenAI } from 'openai';
-import config from '../config';
+import { createChatCompletion } from './ai-client';
 import { Entity } from '../../shared/models/entity.model';
 import { ChapterDialogue, DialogueParagraph, DialogueSpan, DialogueSpeakers } from '../../shared/models/dialogue.model';
-
-let client: AzureOpenAI | null = null;
-function llm(): AzureOpenAI {
-  client ??= new AzureOpenAI({
-    endpoint: config.foundry.endpoint,
-    apiKey: config.foundry.key,
-    apiVersion: config.foundry.apiVersion,
-  });
-  return client;
-}
 
 /** Paragraphs per model call. */
 export const DIALOGUE_BATCH = 30;
@@ -125,7 +114,7 @@ async function attributeBatch(
     const context = p.context ? `Preceding text: ${p.context}\n` : '';
     return `### P${i + 1}\n${context}Paragraph: ${markSpans(p.text, p.spans)}`;
   }).join('\n\n');
-  const completion = await llm().chat.completions.create({
+  const completion = await createChatCompletion({
     model,
     messages: [
       { role: 'system', content: SYSTEM_PROMPT },

@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { AzureOpenAI } from 'openai';
-import config from '../config';
+import { createChatCompletion } from '../services/ai-client';
 import { modelFor } from '../services/ai-models';
 import { getContainer } from '../services/cosmos';
 import { deleteBlob } from '../services/storage';
@@ -13,12 +12,6 @@ import { withOwnerFilter, readOwnedItem } from '../middleware/owner-guard';
 import { searchChapterChunks } from '../services/chapter-chunks';
 import { deleteTimelineEventChunksForEntity } from '../services/timeline-event-chunks';
 import { refreshRenamedChapters, updateEntityReferences } from '../services/entity-rename';
-
-const aiClient = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 const router = Router();
 const container = getContainer('entities');
@@ -967,7 +960,7 @@ router.post('/:id/generate-personality', async (req: Request, res: Response) => 
       `Return only the personality profile text — no explanations, no preamble.\n\n` +
       `Basic description: ${basicDescription}`;
 
-    const completion = await aiClient.chat.completions.create({
+    const completion = await createChatCompletion({
       model: await modelFor(req.user, 'entityWriting'),
       messages: [{ role: 'user', content: metaPrompt }],
     });
@@ -1073,7 +1066,7 @@ router.post('/:id/generate-biography', async (req: Request, res: Response) => {
       `Return only the biography text — no preamble, no headings.\n\n` +
       contextBlock;
 
-    const completion = await aiClient.chat.completions.create({
+    const completion = await createChatCompletion({
       model: await modelFor(req.user, 'entityWriting'),
       messages: [{ role: 'user', content: prompt }],
     });

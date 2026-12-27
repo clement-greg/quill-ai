@@ -1,8 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { randomUUID } from 'crypto';
-import { AzureOpenAI } from 'openai';
 import { getContainer } from '../services/cosmos';
-import config from '../config';
+import { createChatCompletion } from '../services/ai-client';
 import { modelFor } from '../services/ai-models';
 import { EntityQuote } from '../../shared/models/entity-quote.model';
 import { Chapter } from '../../shared/models/chapter.model';
@@ -10,12 +9,6 @@ import { Book } from '../../shared/models/book.model';
 import { Entity } from '../../shared/models/entity.model';
 
 const router = Router();
-
-const aiClient = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 // POST /api/entity-quotes/capture
 // Uses AI to identify the speaker of a quote from surrounding context and creates the record.
@@ -75,7 +68,7 @@ router.post('/capture', async (req: Request, res: Response) => {
       `The following quote appears in a story:${contextBlock}\n\nQuote: "${quoteText.trim()}"\n\nKnown characters: ${characterList}\n\n` +
       `Who is speaking this quote? Reply with ONLY the exact character name from the list above, or "unknown" if you cannot determine it.`;
 
-    const aiResponse = await aiClient.chat.completions.create({
+    const aiResponse = await createChatCompletion({
       model: await modelFor(req.user, 'quoteCapture'),
       messages: [{ role: 'user', content: aiPrompt }],
     });

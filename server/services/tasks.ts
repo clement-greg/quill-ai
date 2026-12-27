@@ -12,8 +12,7 @@
  * the other two return nothing.
  */
 import { randomUUID } from 'crypto';
-import { AzureOpenAI } from 'openai';
-import config from '../config';
+import { createChatCompletion } from './ai-client';
 import { getContainer } from './cosmos';
 import { modelFor, AiModelUser } from './ai-models';
 import { withOwnerFilter } from '../middleware/owner-guard';
@@ -38,19 +37,9 @@ const CONTAINER = 'thought-items';
 const NOT_HIDDEN = '(NOT IS_DEFINED(c.archived) OR c.archived = false) AND (NOT IS_DEFINED(c.deleted) OR c.deleted = false)';
 const NOT_DELETED = '(NOT IS_DEFINED(c.deleted) OR c.deleted = false)';
 
-let client: AzureOpenAI | null = null;
-function llm(): AzureOpenAI {
-  client ??= new AzureOpenAI({
-    endpoint: config.foundry.endpoint,
-    apiKey: config.foundry.key,
-    apiVersion: config.foundry.apiVersion,
-  });
-  return client;
-}
-
 /** Runs a JSON-mode completion and parses the object it returns (null on any failure). */
 async function completeJson(user: AiModelUser | undefined, system: string, input: string): Promise<Record<string, unknown> | null> {
-  const completion = await llm().chat.completions.create({
+  const completion = await createChatCompletion({
     model: await modelFor(user, 'tasks'),
     messages: [
       { role: 'system', content: system },

@@ -1,7 +1,6 @@
 import { Router, Request, Response } from 'express';
-import { AzureOpenAI } from 'openai';
 import { randomUUID } from 'crypto';
-import config from '../config';
+import { AI_BUSY_MESSAGE, createChatCompletion, isRateLimitError, streamChatCompletion } from '../services/ai-client';
 import { modelFor } from '../services/ai-models';
 import { buildChapterContext } from '../services/chapter-drafting-context';
 import {
@@ -13,12 +12,6 @@ import {
 } from '../../shared/models/editor-review.model';
 
 const router = Router();
-
-const client = new AzureOpenAI({
-  endpoint: config.foundry.endpoint,
-  apiKey: config.foundry.key,
-  apiVersion: config.foundry.apiVersion,
-});
 
 const VALID_CATEGORIES: ReadonlySet<string> = new Set<SuggestionCategory>([
   'grammar', 'punctuation', 'word-choice', 'flow', 'clarity', 'repetition',
@@ -167,13 +160,12 @@ router.post('/', async (req: Request, res: Response) => {
       }
     }
 
-    const stream = await client.chat.completions.create({
+    const stream = streamChatCompletion({
       model: await modelFor(req.user, 'editorReview'),
       messages: [
         { role: 'system', content: buildEditorPrompt(cleanBlocks, contextText) },
         { role: 'user', content: 'Review the chapter and emit editorial suggestions as JSONL.' },
       ],
-      stream: true,
     });
 
     // Accumulate streamed tokens and emit each complete JSONL line as it lands.
@@ -202,12 +194,9 @@ router.post('/', async (req: Request, res: Response) => {
       }
     };
 
-    for await (const chunk of stream) {
-      const delta = chunk.choices[0]?.delta?.content;
-      if (delta) {
-        buffer += delta;
-        flushLines();
-      }
+    for await (const delta of stream) {
+      buffer += delta;
+      flushLines();
     }
     flushLines(true);
 
@@ -217,7 +206,7 @@ router.post('/', async (req: Request, res: Response) => {
     const isContentFilter = (err as { code?: string })?.code === 'content_filter';
     const errorMessage = isContentFilter
       ? 'Your chapter was blocked by the content filter. Try again on a different section.'
-      : 'AI error occurred during review';
+      : isRateLimitError(err) ? AI_BUSY_MESSAGE : 'AI error occurred during review';
     res.write(`data: ${JSON.stringify({ error: errorMessage })}\n\n`);
   } finally {
     res.end();
@@ -283,7 +272,7 @@ router.post('/refine', async (req: Request, res: Response) => {
     `- "reason" is one concise sentence explaining the revised edit.`;
 
   try {
-    const response = await client.chat.completions.create({
+    const response = await createChatCompletion({
       model: await modelFor(req.user, 'editorRefine'),
       messages: [
         { role: 'system', content: systemPrompt },
@@ -309,7 +298,7 @@ router.post('/refine', async (req: Request, res: Response) => {
     res.json({ suggestion: { type: 'replace' as SuggestionType, replacementText, category, severity, reason } });
   } catch (err) {
     console.error('Chapter editor review refine error:', err);
-    res.status(500).json({ error: 'AI error occurred while refining.' });
+    res.status(500).json({ error: isRateLimitError(err) ? AI_BUSY_MESSAGE : 'AI error occurred while refining.' });
   }
 });
 
