@@ -56,6 +56,22 @@ describe('UpdateCheckService', () => {
     expect(fetchMock.mock.calls.length).toBe(calls);
   });
 
+  it('dismiss() ignores that version but flags a later one', async () => {
+    service.start();
+    await vi.advanceTimersByTimeAsync(0);
+    fetchMock.mockImplementation(async () => htmlResponse('<html>v2</html>'));
+    await vi.advanceTimersByTimeAsync(CHECK_INTERVAL_MS);
+
+    service.dismiss();
+    expect(service.updateAvailable()).toBe(false);
+    await vi.advanceTimersByTimeAsync(CHECK_INTERVAL_MS * 3);
+    expect(service.updateAvailable()).toBe(false);
+
+    fetchMock.mockImplementation(async () => htmlResponse('<html>v3</html>'));
+    await vi.advanceTimersByTimeAsync(CHECK_INTERVAL_MS);
+    expect(service.updateAvailable()).toBe(true);
+  });
+
   it('does not flag an update when the fetch fails', async () => {
     service.start();
     await vi.advanceTimersByTimeAsync(0);
