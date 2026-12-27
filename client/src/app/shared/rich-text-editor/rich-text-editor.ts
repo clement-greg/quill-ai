@@ -28,6 +28,7 @@ import { wordStartBefore } from '@app/shared/word-at-cursor';
 import { AI_BLOCK_SELECTOR, clearAiMarkOnEmptyBlocks } from './ai-authorship';
 import { entityReferenceBeforeCaret, placeCaret, restoreCursor, saveCursor, textCaretAfter, textCaretBefore } from './cursor-anchor';
 import { cleanEditorHtml } from './editor-html-clean';
+import { buildReplacementFragment, CarriedReference, collectReferences, widenRangeToReferences } from './reference-carryover';
 import { noteSpans, paintNoteHover } from './note-highlight';
 import { FindHighlights, FindState, scrollMatchToCenter } from './find-highlights';
 import { DialogueSpeakersComponent } from './dialogue-speakers';
@@ -761,6 +762,8 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   private reviewHighlightEl: HTMLElement | null = null;
   /** Full suggestion data for each decoration currently in the document. */
   private reviewSuggestions = new Map<string, ReviewDecoration>();
+  /** Entity links in the text each accepted edit replaced, so undo can restore them. */
+  private acceptedReferences = new Map<string, CarriedReference[]>();
   /** The suggestion id last reported as hovered, to debounce repeat emits. */
   private hoveredReviewId: string | null = null;
   private hoveredNoteId: string | null = null;
@@ -826,18 +829,43 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     if (this.reviewPopoverData()?.id === s.id) this.hideReviewPopover();
     const span = el.querySelector<HTMLElement>(`.quill-suggestion-mark[data-suggestion-id="${s.id}"]`);
     if (span) {
-      span.textContent = s.replacementText ?? '';
+      const references = collectReferences(span);
+      this.acceptedReferences.set(s.id, references);
+      span.replaceChildren(this.buildReplacement(span, s.replacementText ?? '', references));
       this.unwrapElement(span);
     } else {
       const block = editorBlocks(el)[s.blockIndex];
       if (!block) return false;
       const range = this.locateRangeInBlock(block, s.originalText);
       if (!range) return false;
-      range.deleteContents();
-      range.insertNode(document.createTextNode(s.replacementText ?? ''));
+      this.acceptedReferences.set(s.id, this.replaceKeepingReferences(range, s.replacementText ?? ''));
     }
     this.commitCleanContent();
     return true;
+  }
+
+  /** Swaps a range's text, keeping the entities it linked linked. Links come
+   *  from `references` when given (undo), else from the text being replaced.
+   *  Returns the links that were in the replaced text. */
+  private replaceKeepingReferences(range: Range, text: string, references?: CarriedReference[]): CarriedReference[] {
+    const replaced = collectReferences(range.cloneContents());
+    range.deleteContents();
+    range.insertNode(this.buildReplacement(range.startContainer, text, references ?? replaced));
+    return replaced;
+  }
+
+  /** Replacement prose for `at`. Text put inside a link is already linked. */
+  private buildReplacement(at: Node, text: string, references: CarriedReference[]): DocumentFragment {
+    return buildReplacementFragment(text, this.isInsideReference(at) ? [] : references, id => {
+      const entity = this.entities().find(e => e.id === id);
+      return entity
+        ? this.allRefsFor(entity).map(name => ({ text: name, refType: this.getReferenceType(entity, name) }))
+        : [];
+    });
+  }
+
+  private isInsideReference(node: Node): boolean {
+    return !!(node instanceof Element ? node : node.parentElement)?.closest('.entity-reference');
   }
 
   /** Returns the normalized text of a review block (matches extractReviewBlocks),
@@ -861,6 +889,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   /** Strips every review decoration (e.g. when the review is dismissed). */
   clearAllReviewDecorations(): void {
     this.reviewSuggestions.clear();
+    this.acceptedReferences.clear();
     this.hideReviewPopover();
     this.editorRef?.nativeElement
       .querySelectorAll<HTMLElement>('.quill-suggestion-mark')
@@ -897,8 +926,8 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     if (!el || !block || !s.replacementText) return false;
     const range = this.locateRangeInBlock(block, s.replacementText);
     if (!range) return false;
-    range.deleteContents();
-    range.insertNode(document.createTextNode(s.originalText));
+    this.replaceKeepingReferences(range, s.originalText, this.acceptedReferences.get(s.id));
+    this.acceptedReferences.delete(s.id);
     block.normalize();
     this.commitCleanContent();
     return true;
@@ -1009,8 +1038,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     this.clearReviewHighlight();
     const range = this.locateRangeInBlock(block, originalText);
     if (!range) return false;
-    range.deleteContents();
-    range.insertNode(document.createTextNode(replacementText));
+    this.replaceKeepingReferences(range, replacementText);
     block.normalize();
     this.editorContent = el.innerHTML;
     this.wordCount.set(this.countWords(el.textContent ?? ''));
@@ -1141,6 +1169,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     const range = document.createRange();
     range.setStart(startPos.node, startPos.offset);
     range.setEnd(endPos.node, endPos.offset);
+    widenRangeToReferences(range);
     return range;
   }
 
