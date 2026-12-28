@@ -20,7 +20,7 @@ export interface AiModelOption {
 
 /** Ordered cheapest to most capable. */
 export const AI_MODELS: readonly AiModelOption[] = [
-  { key: 'luna', label: 'Luna', deployment: 'gpt-6-luna', description: 'Fast and economical' },
+  { key: 'luna', label: 'Luna', deployment: 'gpt-6-luna-2', description: 'Fast and economical' },
   { key: 'terra', label: 'Terra', deployment: 'gpt-5.6-terra', description: 'Balanced quality and cost' },
   { key: 'sol', label: 'Sol', deployment: 'gpt-6.1-sol', description: 'Most capable, highest cost' },
 ];
