@@ -87,7 +87,7 @@ export const FOUNDRY_API_VERSION_DEFAULT = '2025-04-01-preview';
 export const SPEECH_SERVICE_REGION_DEFAULT = 'eastus';
 
 export const FOUNDRY_CHAT_TIER_DEFAULTS = {
-  lowModel: 'gpt-6-luna',
+  lowModel: 'gpt-6-luna-2',
   midModel: 'gpt-5.6-terra',
   highModel: 'gpt-6.1-sol',
 } as const;
