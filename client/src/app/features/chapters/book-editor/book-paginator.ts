@@ -153,11 +153,13 @@ function insertSpacerAt(editor: HTMLElement, line: MeasuredLine, height: number)
     const offset = lineStartOffset(text, line.fragTop);
     if (offset > 0 && offset < text.data.length) {
       // Never split inside non-editable content (an entity link); break
-      // before it. Judged by the markup, not isContentEditable, so a flow
-      // that isn't editable at all (the hidden copy used for page previews)
-      // still splits plain text at the line start.
+      // before it. The editor itself doesn't count: it is non-editable while
+      // a Quill Editor review is open, and a spacer placed before it would
+      // sit outside the flow, where nothing removes it. Judged by the markup,
+      // not isContentEditable, so a flow that isn't editable at all (the
+      // hidden copy used for page previews) still splits at the line start.
       const locked = text.parentElement?.closest('[contenteditable="false"]');
-      anchor = locked && editor.contains(locked) ? locked : text.splitText(offset);
+      anchor = locked && locked !== editor && editor.contains(locked) ? locked : text.splitText(offset);
     }
   }
   // Hoist out of inline wrappers whose content begins at the anchor.
