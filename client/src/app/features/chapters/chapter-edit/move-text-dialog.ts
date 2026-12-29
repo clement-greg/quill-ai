@@ -240,7 +240,7 @@ export class MoveTextDialogComponent implements OnInit {
     this.chapterService.getById(chapter.id).subscribe({
       next: full => {
         this.targetChapter.set(full);
-        const paras = parseContentBlocks(full.content ?? '');
+        const paras = parseContentBlocks(full.content ?? '', { includeCommented: true });
         this.paragraphs.set(paras);
         this.selectedIndex.set(paras.length - 1);
         this.position.set('after');

@@ -7,6 +7,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { Chapter } from '@shared/models/chapter.model';
 import { Entity } from '@shared/models/entity.model';
+import { stripCommentedText } from '@shared/models/commented-text';
 import {
   Chart,
   DoughnutController,
@@ -161,7 +162,7 @@ export class AiStatsComponent implements AfterViewInit, OnDestroy {
   stats = computed<BookWordStats>(() => {
     const chapters = this.chapters();
     const chapterStats: ChapterWordStats[] = chapters.map(ch => {
-      const s = parseChapterStats(ch.content ?? '');
+      const s = parseChapterStats(stripCommentedText(ch.content));
       s.title = ch.title || 'Untitled';
       return s;
     });
@@ -183,7 +184,7 @@ export class AiStatsComponent implements AfterViewInit, OnDestroy {
     if (!entities.length || !chapters.length) {
       return { byGender: [], byRace: [], byOrientation: [], hasData: false };
     }
-    const chapterHtmls = chapters.map(c => c.content ?? '');
+    const chapterHtmls = chapters.map(c => stripCommentedText(c.content));
     const byGender = buildRepresentationRows(entities, chapterHtmls, 'gender');
     const byRace = buildRepresentationRows(entities, chapterHtmls, 'race');
     const byOrientation = buildRepresentationRows(entities, chapterHtmls, 'orientation');

@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getContainer } from '../services/cosmos';
 import { withOwnerFilter } from '../middleware/owner-guard';
+import { stripCommentedText } from '../../shared/models/commented-text';
 
 const router = Router();
 
@@ -15,8 +16,10 @@ function stripHtml(html: string): string {
     .trim();
 }
 
+/** The words that count. Commented-out text doesn't, so commenting out saved
+ *  words shows up in a diff as removing them. */
 function tokenize(html: string): string[] {
-  const text = stripHtml(html || '');
+  const text = stripHtml(stripCommentedText(html));
   return text ? text.split(/\s+/) : [];
 }
 

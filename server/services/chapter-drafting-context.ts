@@ -9,6 +9,7 @@ import { Book } from '../../shared/models/book.model';
 import { Series } from '../../shared/models/series.model';
 import { Entity } from '../../shared/models/entity.model';
 import { EntityQuote } from '../../shared/models/entity-quote.model';
+import { dropLabelledComments, stripCommentedText } from '../../shared/models/commented-text';
 
 /** Roughly how much verbatim prose from the prior chapter to carry as a
  * seamless continuation anchor. */
@@ -27,9 +28,9 @@ interface DraftingContextOptions {
   instructionText?: string;
 }
 
-/** Strips HTML and collapses whitespace. */
+/** Strips HTML and commented-out text, and collapses whitespace. */
 function toPlainText(html: string | undefined): string {
-  return (html ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return stripCommentedText(html).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 /** Returns the last `wordCount` words of plain text from HTML content. */
@@ -278,7 +279,8 @@ export async function buildChapterContext(
       // Drop chunks from the current chapter (we already have its outline/notes).
       const excerpts = chunks
         .filter(c => c.chapterId !== chapter.id)
-        .map(c => c.content)
+        .map(c => dropLabelledComments(c.content))
+        .filter(Boolean)
         .join('\n\n---\n\n');
       if (excerpts) {
         sections.push(`RELEVANT PASSAGES FROM ELSEWHERE IN THE BOOK (for consistency):\n${excerpts}`);

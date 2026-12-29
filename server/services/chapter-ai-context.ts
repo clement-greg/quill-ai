@@ -6,6 +6,7 @@ import { ChapterCitation } from '../../shared/models/chat-session.model';
 import { Book } from '../../shared/models/book.model';
 import { Entity } from '../../shared/models/entity.model';
 import { EntityQuote } from '../../shared/models/entity-quote.model';
+import { annotateCommentedText, commentedOutGuidanceFor } from '../../shared/models/commented-text';
 
 /**
  * Builds the chapter-scoped portion of a writing-assistant system prompt:
@@ -109,10 +110,13 @@ export async function buildChapterContextPrompt(
     // Fallback: chapter not yet chunked (lazy migration) or search unavailable —
     // dump the chapter content as before, truncated for context size.
     if (!contextSuffix) {
-      const rawText = (resource.content ?? '').replace(/<[^>]+>/g, '').trim();
+      const rawText = annotateCommentedText(resource.content).replace(/<[^>]+>/g, '').trim();
       const plainText = rawText.length > 12000 ? rawText.slice(0, 12000) + '\n[...chapter truncated for context...]' : rawText;
       if (plainText) contextSuffix = `\n\nHere is the current chapter content:\n\n${plainText}`;
     }
+
+    const commentedOut = commentedOutGuidanceFor(contextSuffix);
+    if (commentedOut) contextSuffix += `\n\n${commentedOut}`;
 
     // Voice/personality: when rewording selected text, use the speaker's voice;
     // when inserting, use a character named in the instruction, else the narrator.

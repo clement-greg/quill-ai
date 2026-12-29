@@ -1,3 +1,5 @@
+import { balanceCommentSentinels, commentsToSentinels, labelCommentSentinels } from '../../shared/models/commented-text';
+
 // Target size for a content chunk, in characters. ~1200 chars ≈ ~400 tokens,
 // which keeps each embedding focused on a small passage while still carrying
 // enough context to be meaningful for retrieval.
@@ -48,12 +50,13 @@ function splitLongParagraph(paragraph: string, maxChars: number): string[] {
  * Chunks chapter HTML into reasonably sized plain-text passages for embedding.
  * Whole paragraphs are greedily packed up to TARGET_CHUNK_CHARS; a paragraph
  * that alone exceeds the budget is hard-split on word boundaries. Returns an
- * empty array for empty/whitespace-only content.
+ * empty array for empty/whitespace-only content. Commented-out text is included,
+ * labelled in every chunk it touches (see annotateCommentedText).
  */
 export function chunkHtmlContent(html: string | undefined | null, targetChars = TARGET_CHUNK_CHARS): string[] {
   if (!html) return [];
 
-  const paragraphs = splitIntoParagraphs(html);
+  const paragraphs = balanceCommentSentinels(splitIntoParagraphs(commentsToSentinels(html)));
   const chunks: string[] = [];
   let current = '';
 
@@ -77,5 +80,5 @@ export function chunkHtmlContent(html: string | undefined | null, targetChars = 
   }
   flush();
 
-  return chunks;
+  return balanceCommentSentinels(chunks).map(labelCommentSentinels);
 }

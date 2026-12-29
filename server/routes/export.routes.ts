@@ -15,6 +15,7 @@ import { getContainer } from '../services/cosmos';
 import { downloadBlob } from '../services/storage';
 import { Book } from '../../shared/models/book.model';
 import { Chapter } from '../../shared/models/chapter.model';
+import { stripCommentedText } from '../../shared/models/commented-text';
 import { withOwnerFilter, readOwnedItem } from '../middleware/owner-guard';
 
 const router = Router();
@@ -43,9 +44,10 @@ async function fetchBookData(bookId: string, userEmail: string): Promise<Fetched
     }))
     .fetchAll();
 
-  const chapters = (rawChapters as Chapter[]).sort(
-    (a, b) => (a.sortOrder ?? Infinity) - (b.sortOrder ?? Infinity),
-  );
+  // Every format exports the finished book, so commented-out text comes out here.
+  const chapters = (rawChapters as Chapter[])
+    .map(ch => ({ ...ch, content: stripCommentedText(ch.content) }))
+    .sort((a, b) => (a.sortOrder ?? Infinity) - (b.sortOrder ?? Infinity));
 
   let imageBuffer: Buffer | null = null;
   if (book.originalUrl) {

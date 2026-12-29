@@ -8,6 +8,7 @@ import { Entity, EntityPhotoFolder, photoFolderSubtree } from '../../shared/mode
 import { Chapter } from '../../shared/models/chapter.model';
 import { Book } from '../../shared/models/book.model';
 import { TimelineEvent } from '../../shared/models/timeline-event.model';
+import { dropLabelledComments, stripCommentedText } from '../../shared/models/commented-text';
 import { withOwnerFilter, readOwnedItem } from '../middleware/owner-guard';
 import { searchChapterChunks } from '../services/chapter-chunks';
 import { deleteTimelineEventChunksForEntity } from '../services/timeline-event-chunks';
@@ -143,7 +144,7 @@ router.get('/series/:seriesId/mention-counts', async (req: Request, res: Respons
     const counts: Record<string, number> = {};
     for (const id of entityIds) counts[id] = 0;
     for (const chapter of chapters) {
-      const content = chapter.content;
+      const content = stripCommentedText(chapter.content);
       if (!content) continue;
       for (const id of entityIds) {
         counts[id] += content.split(id).length - 1;
@@ -1053,7 +1054,7 @@ router.post('/:id/generate-biography', async (req: Request, res: Response) => {
     if (chunks.length > 0) {
       lines.push('\nRelevant story passages:');
       for (const chunk of chunks.slice(0, 5)) {
-        const stripped = chunk.content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        const stripped = dropLabelledComments(chunk.content).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
         if (stripped) lines.push(`"${stripped.slice(0, 300)}${stripped.length > 300 ? '…' : ''}"`);
       }
     }
