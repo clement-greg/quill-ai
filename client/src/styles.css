@@ -128,7 +128,11 @@ body.resizing-col, body.resizing-col * {
 del.commented-out {
     text-decoration: none;
     border-bottom: 1px dashed currentColor;
-    opacity: 0.62;
+    /* Green, like a comment in a code editor. */
+    color: light-dark(#007a00, #7cb668);
+}
+del.commented-out .entity-reference {
+    color: inherit;
 }
 
 .container {
