@@ -340,7 +340,7 @@
                                 (keydown)="onEditNoteKeyDown($event)"
                                 (blur)="saveEditNote()"></textarea>
                             } @else {
-                              <div class="note-text" (click)="startEditNote(note, $event)"
+                              <div class="note-text" (click)="startEditNote(note)"
                                 title="Click to edit">{{ note.noteText }}</div>
                             }
                             <button class="note-delete-btn" mat-icon-button
