@@ -21,6 +21,7 @@ import { Book } from '../../shared/models/book.model';
 import { Entity, EntityReference, isVideoUrl } from '../../shared/models/entity.model';
 import { TimelineEvent } from '../../shared/models/timeline-event.model';
 import { EntityRelationship } from '../../shared/models/entity-relationship.model';
+import { annotateCommentedText, commentedOutGuidanceFor, stripCommentedText } from '../../shared/models/commented-text';
 import sharp from 'sharp';
 import { generateImage } from '../services/image-generation';
 import { downloadBlob } from '../services/storage';
@@ -328,6 +329,7 @@ async function buildRagSystemPrompt(
   const citedEventExcerpts = citedTimelineHits
     .map(t => `[${numberById.get(t.chapterId)}] (from "${titleById.get(t.chapterId) ?? 'Untitled chapter'}", from ${t.entityName}'s timeline)\n${t.content}`);
   const labeledExcerpts = [...proseExcerpts, ...citedEventExcerpts].join('\n\n---\n\n');
+  const commentedOut = commentedOutGuidanceFor(labeledExcerpts);
 
   systemPrompt +=
     `\n\nThe following are the most relevant excerpts from the author's story, ` +
@@ -343,6 +345,7 @@ async function buildRagSystemPrompt(
     `First consider whether one of your tools could find it — in particular, if the question is about a ` +
     `specific character, place, or thing, call research_entity to look up its story-bible record before ` +
     `telling the author you don't have the information.\n\n` +
+    (commentedOut ? `${commentedOut}\n\n` : '') +
     `${labeledExcerpts}`;
 
   // Un-chaptered (manually authored) events carry no citation number; offer them as
@@ -993,10 +996,11 @@ function getChapterTextTool(chapterId: string, req: Request): ChatTool {
           console.log('[get_chapter_text] access denied for chapterId=%s', chapterId);
           return { toolResult: { error: 'Chapter not found or access denied.' } };
         }
-        const text = stripHtmlToPlain(resource.content ?? '');
-        const wordCount = text.split(/\s+/).filter(Boolean).length;
+        const text = stripHtmlToPlain(annotateCommentedText(resource.content));
+        const wordCount = stripHtmlToPlain(stripCommentedText(resource.content)).split(/\s+/).filter(Boolean).length;
+        const note = commentedOutGuidanceFor(text);
         console.log('[get_chapter_text] invoked — chapter="%s" wordCount=%d', resource.title, wordCount);
-        return { toolResult: { title: resource.title, text, wordCount } };
+        return { toolResult: { title: resource.title, text, wordCount, ...(note ? { note } : {}) } };
       } catch {
         console.log('[get_chapter_text] error reading chapterId=%s', chapterId);
         return { toolResult: { error: 'Failed to retrieve chapter text.' } };
@@ -2114,6 +2118,7 @@ function getSearchChapterTextTool(
         return { n, chapter: titleById.get(c.chapterId) ?? 'Untitled chapter', excerpt: c.content };
       });
 
+      const commentedOut = commentedOutGuidanceFor(chunks.map(c => c.content).join('\n'));
       console.log('[search_chapter_text] invoked — query="%s" hits=%d', query, passages.length);
       return {
         toolResult: {
@@ -2121,7 +2126,8 @@ function getSearchChapterTextTool(
           passages,
           message:
             'Cite these using the bracketed number EXACTLY as shown (e.g. [3]), following the same ' +
-            'citation rules as the story excerpts already provided.',
+            'citation rules as the story excerpts already provided.' +
+            (commentedOut ? ` ${commentedOut}` : ''),
         },
       };
     },

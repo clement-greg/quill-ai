@@ -30,6 +30,23 @@ beforeEach(() => {
 });
 
 describe('GET /api/user-stats/writing', () => {
+  it('counts commenting out saved words as removing them, and never counts words saved commented out', async () => {
+    const out = (text: string) => `<del class="commented-out">${text}</del>`;
+    fake.container('chapters').seed(
+      { id: 'ch-a', title: 'A', bookId: 'book-1', createdAt: daysAgo(400), owner: USER_A, content: `<p>one two ${out('three four')}</p>` },
+    );
+    fake.container('books').seed({ id: 'book-1', title: 'Book', owner: USER_A });
+    fake.container('chapter-versions').seed(
+      version('ch-a', daysAgo(100), '<p>one two three four</p>'),
+      version('ch-a', daysAgo(5), `<p>one two ${out('three four')}</p>`),
+      version('ch-a', daysAgo(4), `<p>one two ${out('three four five six')}</p>`),
+    );
+    const { body } = await getStats();
+    expect(body.summary.totalAdded).toBe(0);
+    expect(body.summary.totalDeleted).toBe(2);
+    expect(body.books[0].totalWords).toBe(2);
+  });
+
   it('counts only chapters in the books named by bookIds', async () => {
     fake.container('chapters').seed(
       { id: 'ch-a', title: 'A', bookId: 'book-1', createdAt: daysAgo(400), owner: USER_A },

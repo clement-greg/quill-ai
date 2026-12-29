@@ -5,6 +5,7 @@ import { sanitizeForModeration } from './content-sanitize';
 import { Chapter } from '../../shared/models/chapter.model';
 import { modelKeyFor } from '../../shared/models/ai-model.model';
 import { deploymentFor, modelFor } from './ai-models';
+import { stripCommentedText } from '../../shared/models/commented-text';
 
 const SUMMARY_SYSTEM_PROMPT =
   'You summarize a single chapter of a novel for use as a continuity reference while ' +
@@ -17,10 +18,11 @@ const SUMMARY_SYSTEM_PROMPT =
 /**
  * Strips HTML tags to plain text, preserving paragraph boundaries as blank
  * lines (needed so a filtered summary request can be retried paragraph by
- * paragraph -- see generateChapterSummary).
+ * paragraph -- see generateChapterSummary). Commented-out text isn't part of the
+ * story, so it is left out.
  */
 function toPlainText(html: string): string {
-  return html
+  return stripCommentedText(html)
     .replace(/<\/(p|div|li|h[1-6]|blockquote|pre|tr)\s*>/gi, '\n\n')
     .replace(/<br\s*\/?>/gi, '\n\n')
     .replace(/<[^>]+>/g, ' ')

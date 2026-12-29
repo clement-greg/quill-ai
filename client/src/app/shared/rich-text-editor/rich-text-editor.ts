@@ -32,6 +32,10 @@ import { buildReplacementFragment, CarriedReference, collectReferences, widenRan
 import { noteSpans, paintNoteHover } from './note-highlight';
 import { FindHighlights, FindState, scrollMatchToCenter } from './find-highlights';
 import { DialogueSpeakersComponent } from './dialogue-speakers';
+import { COMMENTED_OUT_CLASS, COMMENTED_OUT_SELECTOR } from '@shared/models/commented-text';
+import {
+  commentAround, commentEdgeAtCaret, isRangeCommented, labelledContext, proseText, removeEmptyComments, toggleCommentedText,
+} from '@app/shared/commented-text-dom';
 
 /** Minimal shape the editor needs to decorate/act on a Quill Editor suggestion.
  *  Structurally compatible with the review service's `ReviewSuggestion`. */
@@ -106,6 +110,9 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   showNoteButton = input<boolean>(false);
   /** Show a "Move to chapter" button in the formatting toolbar. */
   showMoveButton = input<boolean>(false);
+  /** Let the author comment text out of the chapter (Ctrl+/ or Cmd+/, the
+   *  formatting toolbar and the Ctrl+. menu). */
+  allowCommentOut = input<boolean>(false);
   /** Embedded in the full-book editor: the page scrolls instead of the editor,
    *  and the per-editor chrome (border, minimap, word count) is hidden. */
   embedded = input<boolean>(false);
@@ -156,6 +163,8 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   formattingToolbarVisible = signal(false);
   formattingToolbarTop = signal(0);
   formattingToolbarLeft = signal(0);
+  /** Everything selected is commented out, so the toggle would bring it back. */
+  selectionCommented = signal(false);
   formattingState = signal({
     bold: false, italic: false, underline: false,
     align: '' as 'left' | 'center' | 'right' | 'justify' | '',
@@ -447,11 +456,12 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
       // Display the cleaned HTML so transient marks saved by older builds
       // (e.g. find-in-page highlights) don't reappear on load.
       this.editorRef.nativeElement.innerHTML = this.editorContent;
-      this.wordCount.set(this.countWords(this.editorRef.nativeElement.textContent ?? ''));
+      this.wordCount.set(this.countWords(proseText(this.editorRef.nativeElement)));
     }
     setTimeout(() => this.scheduleMinimap());
   }
 
+  /** Words in the chapter's prose; pass it proseText(), which skips commented-out text. */
   private countWords(text: string): number {
     const trimmed = text.trim();
     return trimmed ? trimmed.split(/\s+/).length : 0;
@@ -517,7 +527,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     }
 
     editorEl.focus();
-    this.wordCount.set(this.countWords(editorEl.textContent ?? ''));
+    this.wordCount.set(this.countWords(proseText(editorEl)));
     this.editorContent = editorEl.innerHTML;
     this.scheduleEmit();
     setTimeout(() => this.scheduleMinimap());
@@ -667,7 +677,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     });
     editorEl.normalize();
     this.editorContent = editorEl.innerHTML;
-    this.wordCount.set(this.countWords(editorEl.textContent ?? ''));
+    this.wordCount.set(this.countWords(proseText(editorEl)));
     this.scheduleEmit();
     setTimeout(() => this.scheduleMinimap());
     return blocks.length > 0 ? blocks : null;
@@ -873,7 +883,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   getReviewBlockText(blockIndex: number): string {
     const host = this.editorRef?.nativeElement;
     const block = host ? editorBlocks(host)[blockIndex] : undefined;
-    return (block?.textContent ?? '').replace(/ /g, ' ').trim();
+    return (block ? proseText(block) : '').replace(/ /g, ' ').trim();
   }
 
   /** Refreshes the stored data for a decoration after it's been refined, so the
@@ -975,7 +985,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
       });
     clone.normalize();
     this.editorContent = clone.innerHTML;
-    this.wordCount.set(this.countWords(clone.textContent ?? ''));
+    this.wordCount.set(this.countWords(proseText(clone)));
     this.scheduleEmit();
     this.scheduleMinimap();
   }
@@ -1016,13 +1026,13 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
    *  `index` is the positional index within the editor's children and stays
    *  stable while the editor is locked, so a suggestion can be anchored back to
    *  exactly the block it came from. Empty blocks are skipped but their position
-   *  is preserved in `index`. */
+   *  is preserved in `index`. Commented-out text isn't up for review. */
   extractReviewBlocks(): { index: number; text: string }[] {
     const el = this.editorRef?.nativeElement;
     if (!el) return [];
     const blocks: { index: number; text: string }[] = [];
     editorBlocks(el).forEach((child, index) => {
-      const text = (child.textContent ?? '').replace(/ /g, ' ').trim();
+      const text = proseText(child).replace(/ /g, ' ').trim();
       if (text) blocks.push({ index, text });
     });
     return blocks;
@@ -1041,7 +1051,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     this.replaceKeepingReferences(range, replacementText);
     block.normalize();
     this.editorContent = el.innerHTML;
-    this.wordCount.set(this.countWords(el.textContent ?? ''));
+    this.wordCount.set(this.countWords(proseText(el)));
     this.scheduleEmit();
     this.scheduleMinimap();
     return true;
@@ -1149,7 +1159,9 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
 
   /** Locates an exact substring within a block and returns a Range spanning it,
    *  walking text nodes so the match survives inline spans (entity refs, etc.).
-   *  Treats &nbsp; as a regular space to mirror how block text is extracted. */
+   *  Treats &nbsp; as a regular space to mirror how block text is extracted.
+   *  Commented-out text is skipped, and a match running across some is refused
+   *  so that replacing it can't delete what the author set aside. */
   private locateRangeInBlock(block: Element, target: string): Range | null {
     if (!target) return null;
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
@@ -1158,6 +1170,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     let node: Node | null;
     while ((node = walker.nextNode())) {
       const t = node as Text;
+      if (commentAround(t)) continue;
       nodes.push(t);
       concat += t.textContent ?? '';
     }
@@ -1169,6 +1182,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     const range = document.createRange();
     range.setStart(startPos.node, startPos.offset);
     range.setEnd(endPos.node, endPos.offset);
+    if (range.cloneContents().querySelector(COMMENTED_OUT_SELECTOR)) return null;
     widenRangeToReferences(range);
     return range;
   }
@@ -1434,7 +1448,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
 
     editor.normalize();
     editor.focus({ preventScroll: true });
-    this.wordCount.set(this.countWords(editor.textContent ?? ''));
+    this.wordCount.set(this.countWords(proseText(editor)));
     this.editorContent = editor.innerHTML;
     this.scheduleEmit();
     this.scheduleGrammarCheck();
@@ -1566,7 +1580,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   onContentInput(event: Event): void {
     const el = event.target as HTMLDivElement;
     this.editorContent = el.innerHTML;
-    this.wordCount.set(this.countWords(el.textContent ?? ''));
+    this.wordCount.set(this.countWords(proseText(el)));
 
     // If a sentence-ending ejection was set on a previous input, check whether
     // Chrome snapped the newly typed text back inside the AI span. If so,
@@ -1773,6 +1787,8 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
       const el = node as Element;
+      // Text cut or copied from a chapter stays commented out when pasted into one.
+      const commentedOut = this.allowCommentOut() && el.matches(COMMENTED_OUT_SELECTOR);
 
       // Strip all presentation attributes
       el.removeAttribute('style');
@@ -1793,7 +1809,9 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
 
       const tag = el.tagName;
 
-      if (UNWRAP_TAGS.has(tag)) {
+      if (commentedOut) {
+        el.className = COMMENTED_OUT_CLASS;
+      } else if (UNWRAP_TAGS.has(tag)) {
         const parent = el.parentNode;
         if (parent) {
           while (el.firstChild) parent.insertBefore(el.firstChild, el);
@@ -1864,6 +1882,45 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     }
 
     if ((event.ctrlKey && event.key === '.') || (event.altKey && event.key === '.')) { event.preventDefault(); this.openCtxMenu(); return; }
+
+    // Ctrl+/ or Cmd+/: comment the selected text out, or back in
+    if (event.key === '/' && (event.ctrlKey || event.metaKey) && !event.altKey && this.allowCommentOut()) {
+      event.preventDefault();
+      this.toggleComment();
+      return;
+    }
+
+    // Typing at the edge of commented-out text goes next to it, not into it
+    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
+      const sel = window.getSelection();
+      const caret = sel && sel.rangeCount > 0 && sel.isCollapsed ? sel.getRangeAt(0) : null;
+      const edge = caret && commentEdgeAtCaret(caret.startContainer, caret.startOffset);
+      if (edge && !edge.comment.textContent) {
+        // Left by an Enter whose cleanup hasn't run yet; the browser types into the bare line.
+        removeEmptyComments(this.editorRef.nativeElement);
+      } else if (edge) {
+        event.preventDefault();
+        const typed = document.createTextNode(event.key);
+        if (edge.side === 'after') edge.comment.after(typed); else edge.comment.before(typed);
+        placeCaret({ node: typed, offset: typed.length });
+        this.commitDomEdit();
+        this.checkAutocomplete();
+        return;
+      }
+    }
+
+    // Enter at the edge of commented-out text: the browser copies the comment
+    // into the new paragraph, where new prose would silently be left out.
+    if (event.key === 'Enter' && this.autocompleteItems().length === 0) {
+      const sel = window.getSelection();
+      const node = sel?.anchorNode;
+      if (node && commentEdgeAtCaret(node, sel.anchorOffset)) {
+        setTimeout(() => {
+          const el = this.editorRef?.nativeElement;
+          if (el && removeEmptyComments(el)) this.commitDomEdit();
+        }, 0);
+      }
+    }
 
     // Eject cursor from entity-reference span
     if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -2234,6 +2291,40 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     this.minimapDragging = false;
   }
 
+  // ── Commenting text out ──────────────────────────────────────────────────
+
+  /** Comments the selected text out, or brings it back if all of it already is. */
+  toggleComment(saved?: Range | null): void {
+    const editor = this.editorRef?.nativeElement;
+    if (!editor || !this.allowCommentOut() || editor.getAttribute('contenteditable') === 'false') return;
+    const range = saved ?? this.selectedRange();
+    const result = range && toggleCommentedText(editor, range);
+    if (!result) return;
+    editor.focus({ preventScroll: true });
+    const sel = window.getSelection();
+    if (sel) { sel.removeAllRanges(); sel.addRange(result.range); }
+    this.selectionCommented.set(result.commented);
+    this.commitDomEdit();
+  }
+
+  /** The selection, when it holds text and is all inside this editor. */
+  private selectedRange(): Range | null {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+    const range = sel.getRangeAt(0);
+    return this.editorRef?.nativeElement.contains(range.commonAncestorContainer) ? range : null;
+  }
+
+  /** Records a change made straight to the DOM, which fires no input event. */
+  private commitDomEdit(): void {
+    const el = this.editorRef?.nativeElement;
+    if (!el) return;
+    this.editorContent = el.innerHTML;
+    this.wordCount.set(this.countWords(proseText(el)));
+    this.scheduleEmit();
+    this.scheduleMinimap();
+  }
+
   // ── Formatting toolbar ───────────────────────────────────────────────────
 
   private updateFormattingToolbar(): void {
@@ -2262,6 +2353,7 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
            : document.queryCommandState('justifyRight')  ? 'right'
            : document.queryCommandState('justifyFull')   ? 'justify' : 'left',
     });
+    this.selectionCommented.set(this.allowCommentOut() && isRangeCommented(range));
     this.formattingToolbarVisible.set(true);
   }
 
@@ -2664,6 +2756,13 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     // Correct who says the line of dialogue under the caret.
     if (this.dialogueSpeakers?.lineAtSelection()) items.push({ id: 'change-speaker', label: 'Change speaker', icon: 'record_voice_over' });
 
+    this.ctxMenuRange = this.allowCommentOut() && selectedText.trim() ? this.selectedRange()?.cloneRange() ?? null : null;
+    if (this.ctxMenuRange) {
+      items.push(isRangeCommented(this.ctxMenuRange)
+        ? { id: 'toggle-comment', label: 'Uncomment', icon: 'code' }
+        : { id: 'toggle-comment', label: 'Comment out', icon: 'code_off' });
+    }
+
     // Append host-provided extra items
     for (const extra of this.ctxMenuExtraItems()) {
       if (this.ctxMenuCaptureText && extra.id === 'capture-quote') items.push(extra);
@@ -2691,6 +2790,9 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     this.ctxMenuVisible.set(true);
   }
 
+  /** The selection when the menu opened; clicking an item can move it. */
+  private ctxMenuRange: Range | null = null;
+
   closeCtxMenu(): void { this.ctxMenuVisible.set(false); }
 
   executeCtxMenuItem(item: { id: string; label: string; icon: string } | undefined): void {
@@ -2698,6 +2800,8 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
     this.closeCtxMenu();
     if (item.id === 'ai-action') {
       this.requestAiAssist();
+    } else if (item.id === 'toggle-comment') {
+      this.toggleComment(this.ctxMenuRange);
     } else if (item.id === 'change-speaker') {
       const line = this.dialogueSpeakers?.lineAtSelection();
       if (line) this.dialogueSpeakers!.openChanger(line);
@@ -3270,12 +3374,14 @@ export class RichTextEditorComponent implements OnInit, AfterViewInit, OnDestroy
   private extractSurroundingText(range: Range): string {
     const editor = this.editorRef?.nativeElement;
     if (!editor) return '';
+    const RADIUS = 300;
+    // The AI has to be told which of the text around the cursor is commented out.
+    if (editor.querySelector(COMMENTED_OUT_SELECTOR)) return labelledContext(editor, range, RADIUS);
     const fullText = editor.innerText ?? '';
     const preRange = document.createRange();
     preRange.setStart(editor, 0);
     preRange.setEnd(range.startContainer, range.startOffset);
     const cursorOffset = preRange.toString().length;
-    const RADIUS = 300;
     const rawBefore = fullText.slice(Math.max(0, cursorOffset - RADIUS), cursorOffset);
     const rawAfter = fullText.slice(cursorOffset, cursorOffset + RADIUS);
     const sentenceStart = rawBefore.search(/[.!?]\s+(?=[A-Z])[^]*$/);

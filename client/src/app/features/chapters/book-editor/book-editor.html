@@ -78,6 +78,7 @@
                 [ctxMenuExtraItems]="ctxMenuExtraItems()"
                 [showNoteButton]="true"
                 [showMoveButton]="true"
+                [allowCommentOut]="true"
                 [dialogueChapterId]="ch.id"
                 placeholder="Start writing…"
                 (contentChange)="chapterContentChange.emit({ id: ch.id, html: $event })"

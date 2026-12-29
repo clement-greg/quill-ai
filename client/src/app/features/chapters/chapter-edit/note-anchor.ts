@@ -1,4 +1,5 @@
 import { ChapterNoteAnchor } from '@shared/models/chapter.model';
+import { commentAround } from '@app/shared/commented-text-dom';
 import { blockRange, collectContentBlocks } from './chapter-content-blocks';
 
 const normalize = (text: string): string => text.replace(/\s+/g, ' ').trim();
@@ -91,7 +92,7 @@ function word(block: Range, text: string, anchor: ChapterNoteAnchor): Range | nu
   const doc = block.startContainer.ownerDocument ?? document;
   const walker = doc.createTreeWalker(block.commonAncestorContainer, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    if (!block.intersectsNode(node)) continue;
+    if (!block.intersectsNode(node) || commentAround(node)) continue;
     const data = node.data;
     for (let i = 0; i < data.length; i++) {
       if (/\s/.test(data[i]!)) {

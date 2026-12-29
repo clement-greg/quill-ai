@@ -124,6 +124,13 @@ body.resizing-col, body.resizing-col * {
     background: color-mix(in srgb, #ffa000 35%, transparent);
 }
 
+/* Text the author has commented out: kept in the chapter, left out of the book. */
+del.commented-out {
+    text-decoration: none;
+    border-bottom: 1px dashed currentColor;
+    opacity: 0.62;
+}
+
 .container {
   padding: 16px;
   max-width: 800px;

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { diffWords } from 'diff';
+import { annotateCommentedText } from '@shared/models/commented-text';
 
 interface DiffWord { type: 'same' | 'add' | 'remove'; text: string; }
 interface DiffParagraph { hasChanges: boolean; segments: DiffWord[]; }
@@ -38,7 +39,8 @@ export class TextDiffViewComponent {
 
 function stripHtml(html: string): string {
   const div = document.createElement('div');
-  div.innerHTML = html;
+  // Labelled, so commenting text out shows up as a change.
+  div.innerHTML = annotateCommentedText(html);
   return (div.innerText || div.textContent || '').trim();
 }
 

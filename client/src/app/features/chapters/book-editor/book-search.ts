@@ -5,18 +5,23 @@
  * so "match 7 of 40" lands on the same word the editor highlights.
  */
 
-/** Text runs (text nodes, in document order) of an HTML fragment. */
+import { isSameTextRun } from '@app/shared/commented-text-dom';
+
+/** Text runs (in document order) of an HTML fragment: its text nodes, joined
+ *  where only the edge of commented-out text divides them. */
 export function textRunsOf(html: string): string[] {
   if (!html) return [];
   const template = document.createElement('template');
   template.innerHTML = html;
   const runs: string[] = [];
   const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const text = (n as Text).data;
-    if (text) runs.push(text);
+  let last: Text | null = null;
+  for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+    if (isSameTextRun(last, n)) runs[runs.length - 1] += n.data;
+    else runs.push(n.data);
+    last = n;
   }
-  return runs;
+  return runs.filter(run => run);
 }
 
 /** Non-overlapping, case-insensitive matches of `query` across `runs`. */

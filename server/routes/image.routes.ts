@@ -5,6 +5,7 @@ import { downloadBlob } from '../services/storage';
 import { generateImage } from '../services/image-generation';
 import { sanitizeForModeration } from '../services/content-sanitize';
 import { parseRange } from '../services/http-range';
+import { stripCommentedText } from '../../shared/models/commented-text';
 
 const router = Router();
 
@@ -136,9 +137,9 @@ async function dropFilteredParagraphs(text: string, model: string): Promise<stri
   return survivors;
 }
 
-/** Strips HTML tags to plain text, collapsing whitespace. */
+/** Strips HTML tags and commented-out text to plain text, collapsing whitespace. */
 function toPlainText(html: string): string {
-  return html
+  return stripCommentedText(html)
     .replace(/<\/(p|div|li|h[1-6]|blockquote|pre|tr)\s*>/gi, '\n')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')

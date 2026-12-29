@@ -4,6 +4,8 @@
  * while a search is open: the caret, undo history and saved text aren't touched.
  */
 
+import { isSameTextRun } from '@app/shared/commented-text-dom';
+
 /** CSS custom highlight names; styled by `::highlight(...)` in styles.css. */
 export const SEARCH_HIGHLIGHT = 'search-match';
 export const SEARCH_ACTIVE_HIGHLIGHT = 'search-match-active';
@@ -60,15 +62,16 @@ export function mapSpanThroughEdit(before: string, after: string, span: Span): S
 }
 
 /** Text runs in document order. Typing can split a text node in two, so
- *  adjacent text nodes count as one run, as they will once saved. */
+ *  adjacent text nodes count as one run, as they will once saved. So does text
+ *  either side of the edge of a comment, which reads straight on. */
 function textRuns(root: Node): TextRun[] {
   const runs: TextRun[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let offset = 0;
-  let last: Node | null = null;
+  let last: Text | null = null;
   for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
     let run = runs.at(-1);
-    if (!run || n.previousSibling !== last) {
+    if (!run || !isSameTextRun(last, n)) {
       run = { text: '', start: offset, nodes: [] };
       runs.push(run);
     }

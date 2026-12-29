@@ -3,6 +3,7 @@ import {
   afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild, viewChildren,
 } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
+import { stripCommentedText } from '@shared/models/commented-text';
 import { cleanEditorHtml } from '@app/shared/rich-text-editor/editor-html-clean';
 import { RichTextEditorComponent, SuggestedEntityCard } from '@app/shared/rich-text-editor/rich-text-editor';
 import { Entity } from '@shared/models/entity.model';
@@ -1368,7 +1369,7 @@ export class BookEditorComponent implements AfterViewInit, OnDestroy {
   private wordCountOf(ch: BookChapter): number {
     let n = this.wordCounts.get(ch);
     if (n === undefined) {
-      const text = (ch.content || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').trim();
+      const text = stripCommentedText(ch.content).replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').trim();
       n = text ? text.split(/\s+/).length : 0;
       this.wordCounts.set(ch, n);
     }

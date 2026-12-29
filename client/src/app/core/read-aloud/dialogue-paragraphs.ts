@@ -1,4 +1,5 @@
 import { BlockAnchor, collectContentBlocks } from '@app/features/chapters/chapter-edit/chapter-content-blocks';
+import { COMMENTED_OUT_SELECTOR } from '@shared/models/commented-text';
 import { dialogueKey, dialogueSpans, DialogueSpan } from '@shared/models/dialogue.model';
 
 /** One paragraph of a chapter (in parseContentBlocks() order) with its dialogue. */
@@ -89,6 +90,7 @@ function scanBlock(root: Node, anchor: BlockAnchor): { text: string; italics: Di
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const el = node as HTMLElement;
+    if (el.matches(COMMENTED_OUT_SELECTOR)) return;
     const inner = italic || el.tagName === 'EM' || el.tagName === 'I' || el.style?.fontStyle === 'italic';
     el.childNodes.forEach(child => walk(child, inner));
   };

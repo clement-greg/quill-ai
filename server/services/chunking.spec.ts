@@ -46,4 +46,19 @@ describe('chunkHtmlContent', () => {
     const chunks = chunkHtmlContent(html, 6);
     expect(chunks).toEqual(['One', 'Two']);
   });
+
+  it('keeps commented-out text, labelled', () => {
+    expect(chunkHtmlContent('<p>He <del class="commented-out">secretly <b>hid</b></del> left.</p>'))
+      .toEqual(['He {{COMMENTED OUT: secretly hid}} left.']);
+  });
+
+  it('labels commented-out text in every chunk it is split across', () => {
+    const words = Array.from({ length: 40 }, (_, i) => `gone${i}`).join(' ');
+    const chunks = chunkHtmlContent(`<p>Before.</p><p><del class="commented-out">${words}</del></p><p>After.</p>`, 100);
+    const commented = chunks.filter(c => c.includes('gone'));
+    expect(commented.length).toBeGreaterThan(1);
+    for (const chunk of commented) expect(chunk).toMatch(/^\{\{COMMENTED OUT: gone[^{}]*\}\}$/);
+    expect(chunks[0]).toBe('Before.');
+    expect(chunks.at(-1)).toBe('After.');
+  });
 });

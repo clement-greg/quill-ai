@@ -8,6 +8,8 @@
  *  editor uses insertHtmlAtAnchor() with the block's node-path anchor so both
  *  sides agree on positions no matter the nesting. */
 
+import { proseText } from '@app/shared/commented-text-dom';
+
 export interface BlockAnchor {
   /** childNode-index path from the content root to the block's first node. */
   startPath: number[];
@@ -27,18 +29,20 @@ const BLOCK_SELECTOR = 'p, div, ul, ol, h1, h2, h3, h4, h5, h6, blockquote, pre'
 
 /** Flattens the content's visual paragraphs. A block element that contains
  *  other block elements is treated as a wrapper and descended into;
- *  consecutive inline/text siblings are grouped into a single block. */
-export function parseContentBlocks(content: string): ContentBlock[] {
+ *  consecutive inline/text siblings are grouped into a single block.
+ *  Commented-out text is left out, along with paragraphs that are nothing else,
+ *  unless `includeCommented` is set. */
+export function parseContentBlocks(content: string, options: { includeCommented?: boolean } = {}): ContentBlock[] {
   const container = document.createElement('div');
   container.innerHTML = content;
-  return collectContentBlocks(container);
+  return collectContentBlocks(container, options);
 }
 
 /** Same as parseContentBlocks, for an already-parsed root such as a live
  *  editor element, so anchors resolve against that exact DOM. */
-export function collectContentBlocks(root: Node): ContentBlock[] {
+export function collectContentBlocks(root: Node, options: { includeCommented?: boolean } = {}): ContentBlock[] {
   const blocks: ContentBlock[] = [];
-  collectBlocks(root, [], blocks);
+  collectBlocks(root, [], blocks, options.includeCommented ? node => node.textContent ?? '' : proseText);
   return blocks.filter(b => b.text.length > 0);
 }
 
@@ -53,7 +57,7 @@ export function blockRange(root: Node, anchor: BlockAnchor): Range | null {
   return range;
 }
 
-function collectBlocks(parent: Node, path: number[], out: ContentBlock[]): void {
+function collectBlocks(parent: Node, path: number[], out: ContentBlock[], textOf: (node: Node) => string): void {
   const nodes = Array.from(parent.childNodes);
   let runStart = -1;
   let runText = '';
@@ -71,17 +75,17 @@ function collectBlocks(parent: Node, path: number[], out: ContentBlock[]): void 
     const isBlockEl = node.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has((node as Element).tagName);
     if (!isBlockEl) {
       if (runStart < 0) runStart = i;
-      runText += node.textContent ?? '';
+      runText += textOf(node);
       return;
     }
     flushRun(i - 1);
     const el = node as Element;
     if (el.querySelector(BLOCK_SELECTOR)) {
-      collectBlocks(el, [...path, i], out);
+      collectBlocks(el, [...path, i], out, textOf);
     } else {
       out.push({
         anchor: { startPath: [...path, i], endPath: [...path, i] },
-        text: normalizeText(el.textContent ?? ''),
+        text: normalizeText(textOf(el)),
       });
     }
   });

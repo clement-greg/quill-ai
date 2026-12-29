@@ -73,6 +73,7 @@ import {
   TaskFulfillmentDialogData,
   TaskFulfillmentDialogResult,
 } from '@app/features/tasks/task-fulfillment-dialog';
+import { stripCommentedText } from '@shared/models/commented-text';
 import { BookEditorComponent, BookChapter, ChapterSplitEvent } from '../book-editor/book-editor';
 import { BookTextIndex, countMatches, firstMatchFrom, locateMatch } from '../book-editor/book-search';
 import { forkJoin, Subscription, map } from 'rxjs';
@@ -2342,9 +2343,10 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
     }
   }
 
+  /** The chapter's plain text, without anything commented out. */
   private stripHtml(html: string): string {
     const div = document.createElement('div');
-    div.innerHTML = html;
+    div.innerHTML = stripCommentedText(html);
     return (div.innerText || div.textContent || '').trim();
   }
 

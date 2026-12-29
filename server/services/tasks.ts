@@ -32,6 +32,7 @@ import {
   compareOpenTasks,
   normalizeDueDate,
 } from '../../shared/models/task.model';
+import { stripCommentedText } from '../../shared/models/commented-text';
 
 const CONTAINER = 'thought-items';
 const NOT_HIDDEN = '(NOT IS_DEFINED(c.archived) OR c.archived = false) AND (NOT IS_DEFINED(c.deleted) OR c.deleted = false)';
@@ -428,9 +429,9 @@ export async function linkTaskBody(
 
 // ── Chapter-save fulfillment ─────────────────────────────────────────────────
 
-/** HTML to plain paragraphs. */
+/** HTML to plain paragraphs, without commented-out text. */
 export function plainParagraphs(html: string): string[] {
-  return (html ?? '')
+  return stripCommentedText(html)
     .replace(/<\/(p|div|li|h[1-6]|blockquote|pre|tr)\s*>/gi, '\n\n')
     .replace(/<br\s*\/?>/gi, '\n\n')
     .replace(/<[^>]+>/g, ' ')
