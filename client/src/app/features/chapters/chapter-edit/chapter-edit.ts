@@ -1638,8 +1638,9 @@ export class ChapterEditComponent implements OnInit, OnDestroy {
 
   // ── Notes: inline click-to-edit ──────────────────────────────────────────
 
-  startEditNote(note: ChapterNote, event?: Event): void {
-    event?.stopPropagation();
+  /** Opens a note for editing. A click on its text carries on to the note
+   *  itself, which scrolls the chapter to the passage it's about. */
+  startEditNote(note: ChapterNote): void {
     this.editingNoteId.set(note.id);
     this.editingNoteText.set(note.noteText);
     setTimeout(() => {
